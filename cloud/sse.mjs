@@ -1,0 +1,205 @@
+import { deliveryPolicy } from "../core/mesh-modes.mjs";
+import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { formatAttachmentsBlock, isSensitiveFile, MAX_INLINE_BYTES, saveIncomingAttachments } from "./attachments.mjs";
+
+const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+const delay = (ms, signal) => sleep(ms, undefined, { signal });
+const pending = new Set(["dispatching", "queued", "running", "branch", "native_queued", "native_running"]);
+
+async function cloudFetch(config, path, init = {}) {
+  const res = await fetch(config.url + path, {
+    ...init, redirect: "error",
+    headers: { ...init.headers, Authorization: "Bearer " + config.token },
+  });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw Object.assign(new Error(`Cloud Hub HTTP ${res.status}`), { status: res.status });
+  }
+  return res;
+}
+
+function transient(err) {
+  return err instanceof TypeError || err.name === "TimeoutError" || err.status === 429 || err.status >= 500;
+}
+
+// Each operation is tied to the configuration that received the event, including receipt retries.
+async function retryCloud(operation, signal, retryMs) {
+  let backoff = retryMs;
+  for (;;) {
+    signal.throwIfAborted();
+    try { return await operation(AbortSignal.any([signal, AbortSignal.timeout(15_000)])); }
+    catch (error) {
+      if (!transient(error)) throw error;
+      await delay(backoff, signal);
+      backoff = Math.min(backoff * 2, 30_000);
+    }
+  }
+}
+
+async function* events(body) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let boundary;
+    while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+      const frame = buffer.slice(0, boundary.index);
+      buffer = buffer.slice(boundary.index + boundary[0].length);
+      const data = frame.split(/\r?\n/).filter(line => line.startsWith("data:"))
+        .map(line => line.slice(5).trimStart()).join("\n");
+      if (!data) continue;
+      let event;
+      try { event = JSON.parse(data); } catch { continue; }
+      if (event?.type === "channel.message" && event.payload) yield event.payload;
+    }
+    if (buffer.length > 2 * MAX_INLINE_BYTES) throw new Error("SSE frame too large");
+  }
+}
+
+async function receiveFiles(msg, request, inboxDir, sourceKey, signal) {
+  const items = [];
+  for (const [entries, inline] of [[msg.attachments ?? [], true], [msg.files ?? [], false]]) {
+    if (!Array.isArray(entries)) throw new Error("无效的附件清单");
+    for (const file of entries) {
+      const name = String(file?.name || file?.rel_path || "").replaceAll("\\", "/").split("/").pop();
+      if (!name || isSensitiveFile(name)) throw new Error("附件文件名无效或受限");
+      const hash = file.sha256;
+      let bytes;
+      if (inline) {
+        if (typeof file.content_base64 !== "string" || file.content_base64.length > 4 * Math.ceil(MAX_INLINE_BYTES / 3)) {
+          throw new Error("内联附件无效或过大");
+        }
+        bytes = Buffer.from(file.content_base64, "base64");
+        if (bytes.toString("base64") !== file.content_base64) throw new Error("附件编码无效");
+      } else {
+        if (!/^[a-f0-9]{64}$/.test(hash) || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_INLINE_BYTES) {
+          throw new Error("频道附件清单无效或过大");
+        }
+        bytes = await request(`/v1/blobs/${hash}?channel_id=${encodeURIComponent(msg.channel_id)}`, {}, async res => {
+          const chunks = [];
+          let n = 0;
+          for await (const chunk of res.body) {
+            n += chunk.length;
+            if (n > file.size) throw new Error("附件长度与清单不符");
+            chunks.push(chunk);
+          }
+          return Buffer.concat(chunks);
+        });
+      }
+      if (bytes.length > MAX_INLINE_BYTES || (hash != null && digest(bytes) !== hash) ||
+          (file.size != null && file.size !== bytes.length)) throw new Error("附件完整性校验失败");
+      items.push({ name, content_base64: bytes.toString("base64") });
+    }
+  }
+  signal.throwIfAborted();
+  return saveIncomingAttachments(items, { inboxDir, sourceKey });
+}
+
+export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectMs: retryMs = 2000,
+  pollMs = 1000, onLog = () => {} }) {
+  let current;
+  let started = false;
+  let health;
+
+  async function listen(config, signal) {
+    const active = new Set();
+    const finished = new Set();
+    const request = (path, init = {}, read = res => res.json()) => retryCloud(async attempt =>
+      read(await cloudFetch(config, path, { ...init, signal: attempt })), signal, retryMs);
+
+    async function handle(msg, key) {
+      const path = "/v1/channels/" + encodeURIComponent(msg.channel_id);
+      const receipt = (state, reply) => request(path + "/messages/" + encodeURIComponent(msg.msg_id), {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, reply }),
+      });
+      let outcome;
+      try {
+        const binding = await request(path + "/threads");
+        if (binding.peer_account_id && binding.peer_account_id !== msg.sender_id) throw new Error("发送方与频道配对不符");
+        const mine = binding.my_threads ?? [];
+        const targets = msg.target_thread_id ? mine.filter(t => t.thread_id === msg.target_thread_id) : mine;
+        if (targets.length !== 1 || !targets[0]?.thread_id || !targets[0]?.harness) {
+          throw new Error("频道未绑定唯一的本机目标会话");
+        }
+        const { harness, thread_id: thread } = targets[0];
+        const files = await receiveFiles(msg, request, inboxDir, key, signal);
+        await receipt("files_ready");
+        signal.throwIfAborted();
+        const { mode, wake } = deliveryPolicy({ mode: msg.mode || "chat", wake: msg.wake, wait: false });
+        let turn = await bridge.sendMessage({
+          harness, thread, mode, wake, message: (msg.body || "") + formatAttachmentsBlock(files),
+          external_source: `@${msg.sender_id} (${msg.channel_id})`, idempotencyKey: "mesh-cloud:" + key, wait: false,
+        });
+        const turnId = turn?.turn_id;
+        while (wake && turnId && pending.has(turn?.status)) {
+          await delay(pollMs, signal);
+          turn = await bridge.getTurnStatus({ turnId, harness });
+        }
+        outcome = (wake ? turn?.status === "completed" : turn?.status === "recorded")
+          ? ["agent_done", turn.reply ?? turn.final_reply ?? ""]
+          : ["failed", turn?.error || `本机回合状态：${turn?.status || "未知"}`];
+      } catch (error) {
+        signal.throwIfAborted();
+        outcome = ["failed", error.message];
+      }
+      await receipt(...outcome);
+    }
+
+    let backoff = retryMs;
+    while (!signal.aborted) {
+      try {
+        const identity = await cloudFetch(config, "/v1/me", {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        });
+        const { account_id: me } = await identity.json();
+        if (!me) throw new Error("无法确认云端账号");
+        const stream = await cloudFetch(config, "/v1/events", { headers: { Accept: "text/event-stream" }, signal });
+        if (!stream.headers.get("content-type")?.includes("text/event-stream")) {
+          await stream.body?.cancel();
+          throw new Error("云端未返回 SSE 事件流");
+        }
+        signal.throwIfAborted();
+        health = { connected: true, account_id: me, url: config.url, last_error: null };
+        for await (const msg of events(stream.body)) {
+          backoff = retryMs;
+          if (!msg.msg_id || !msg.channel_id || !msg.sender_id || msg.sender_id === me ||
+              ["agent_done", "failed"].includes(msg.state)) continue;
+          const key = digest(JSON.stringify([config.url, me, msg.channel_id, msg.msg_id]));
+          if (active.has(key) || finished.has(key)) continue;
+          active.add(key);
+          handle(msg, key).then(() => {
+            finished.add(key);
+            if (finished.size > 4096) finished.delete(finished.values().next().value);
+          }).catch(error => { if (!signal.aborted) onLog("[cloud-sse] receipt: " + error.message); }).finally(() => active.delete(key));
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        health.last_error = error.message;
+        onLog("[cloud-sse] " + error.message);
+      }
+      if (signal.aborted) return;
+      health.connected = false;
+      await delay(backoff, signal);
+      backoff = Math.min(backoff * 2, 30_000);
+    }
+  }
+
+  function configure(config) {
+    config = config?.url && config?.token ? config : null;
+    if (current?.url === config?.url && current?.token === config?.token) return;
+    current?.controller.abort();
+    current = undefined;
+    health = { connected: false, account_id: null, url: config?.url ?? null, last_error: null };
+    if (!config) return;
+    const controller = new AbortController();
+    current = { ...config, controller };
+    listen(config, controller.signal).catch(error => { if (!controller.signal.aborted) onLog("[cloud-sse] " + error.message); });
+  }
+  return {
+    start() { started = true; configure(getConfig()); },
+    reload() { if (started) configure(getConfig()); },
+    close() { started = false; configure(null); },
+    status() { return { connected: false, account_id: null, url: null, last_error: null, ...health }; },
+  };
+}

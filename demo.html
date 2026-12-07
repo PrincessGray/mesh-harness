@@ -1,0 +1,1543 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mesh Harness — Super Agent 桌宠</title>
+<style>
+  :root {
+    --bg-stage: radial-gradient(circle at 18% 15%, #f8fafc 0%, #e8eef7 55%, #dfe7f2 100%);
+    --surface: #ffffff;
+    --surface-soft: #f7f9fc;
+    --surface-hover: #f1f5f9;
+    --surface-elevated: #ffffff;
+    --surface-selected: #f5f9ff;
+    --surface-input: #f8fafc;
+    --border: #e5eaf1;
+    --border-strong: #cbd5e1;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+
+    --brand: #2563eb;
+    --brand-hover: #1d4ed8;
+    --brand-soft: #eff6ff;
+    --brand-border: #bfdbfe;
+
+    --codex-dot: #5b5bd6; --codex-fg: #ffffff; --codex-bg: #5452c7; --codex-bd: #4745b5;
+    --agy-dot:   #4285f4; --agy-fg:   #1e293b; --agy-bg:   #f1f5f9; --agy-bd:   #cbd5e1;
+    --dsh-dot:   #4d6bfe; --dsh-fg:   #ffffff; --dsh-bg:   #4d6bfe; --dsh-bd:   #3b5bdb;
+    --cc-dot:    #d97757; --cc-fg:    #ffffff; --cc-bg:    #d97757; --cc-bd:    #c56545;
+
+    --st-run-bg: #eff6ff; --st-run-fg: #1d4ed8; --st-run-bd: #bfdbfe;
+    --st-app-bg: #fef2f2; --st-app-fg: #b91c1c; --st-app-bd: #fecaca;
+    --st-rev-bg: #fffbeb; --st-rev-fg: #b45309; --st-rev-bd: #fde68a;
+    --st-ok-bg:  #ecfdf5; --st-ok-fg:  #047857; --st-ok-bd:  #a7f3d0;
+    --st-idl-bg: #f1f5f9; --st-idl-fg: #475569; --st-idl-bd: #e2e8f0;
+
+    --warn-bg: #fffbeb; --warn-bd: #fde68a; --warn-fg: #92400e;
+    --review-bg: #eff6ff; --review-bd: #bfdbfe; --review-fg: #1e40af;
+    --evidence-bg: #f1f5f9; --evidence-fg: #334155;
+    --pill-active-bg: #0f172a; --pill-active-fg: #ffffff;
+    --toast-bg: rgba(15, 23, 42, 0.94); --toast-fg: #ffffff;
+    --scroll-thumb: rgba(100, 116, 139, 0.25);
+
+    --shadow-win: 0 24px 60px rgba(15, 23, 42, 0.14), 0 6px 18px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.04);
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --shadow-card-hover: 0 4px 12px rgba(15, 23, 42, 0.07);
+    --shadow-pet: 0 12px 28px rgba(37, 99, 235, 0.34);
+  }
+
+  [data-theme="dark"] {
+    --bg-stage: radial-gradient(circle at 18% 15%, #111c33 0%, #090f1d 60%, #050811 100%);
+    --surface: #111827;
+    --surface-soft: #0c1322;
+    --surface-hover: #1e293b;
+    --surface-elevated: #172033;
+    --surface-selected: #172554;
+    --surface-input: #0f172a;
+    --border: #233046;
+    --border-strong: #334155;
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+
+    --brand: #3b82f6;
+    --brand-hover: #60a5fa;
+    --brand-soft: rgba(59, 130, 246, 0.16);
+    --brand-border: rgba(96, 165, 250, 0.42);
+
+    --codex-dot: #6e6ce8; --codex-fg: #ffffff; --codex-bg: #5452c7; --codex-bd: #6b69de;
+    --agy-dot:   #60a5fa; --agy-fg:   #f1f5f9; --agy-bg:   #1f2937; --agy-bd:   #374151;
+    --dsh-dot:   #5c7cfa; --dsh-fg:   #ffffff; --dsh-bg:   #4d6bfe; --dsh-bd:   #6b84ff;
+    --cc-dot:    #e08364; --cc-fg:    #ffffff; --cc-bg:    #d97757; --cc-bd:    #e38b6d;
+
+    --st-run-bg: rgba(59, 130, 246, 0.16); --st-run-fg: #93c5fd; --st-run-bd: rgba(96, 165, 250, 0.3);
+    --st-app-bg: rgba(239, 68, 68, 0.16);  --st-app-fg: #fca5a5; --st-app-bd: rgba(248, 113, 113, 0.35);
+    --st-rev-bg: rgba(245, 158, 11, 0.16); --st-rev-fg: #fcd34d; --st-rev-bd: rgba(251, 191, 36, 0.32);
+    --st-ok-bg:  rgba(16, 185, 129, 0.16); --st-ok-fg:  #6ee7b7; --st-ok-bd:  rgba(52, 211, 153, 0.3);
+    --st-idl-bg: rgba(148, 163, 184, 0.14); --st-idl-fg: #cbd5e1; --st-idl-bd: rgba(148, 163, 184, 0.25);
+
+    --warn-bg: rgba(245, 158, 11, 0.13); --warn-bd: rgba(251, 191, 36, 0.3); --warn-fg: #fde68a;
+    --review-bg: rgba(59, 130, 246, 0.14); --review-bd: rgba(96, 165, 250, 0.32); --review-fg: #bfdbfe;
+    --evidence-bg: #0f172a; --evidence-fg: #cbd5e1;
+    --pill-active-bg: #f1f5f9; --pill-active-fg: #0f172a;
+    --toast-bg: rgba(241, 245, 249, 0.96); --toast-fg: #0f172a;
+    --scroll-thumb: rgba(148, 163, 184, 0.25);
+
+    --shadow-win: 0 28px 70px rgba(0, 0, 0, 0.62), 0 6px 20px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22);
+    --shadow-card-hover: 0 6px 16px rgba(0, 0, 0, 0.32);
+    --shadow-pet: 0 12px 30px rgba(37, 99, 235, 0.45);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-stage); color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    transition: background 0.22s ease, color 0.18s ease;
+  }
+
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+
+  svg.ico { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  svg.ico-sm { width: 13px; height: 13px; }
+
+  .stage { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px 24px 96px; }
+
+  /* 桌宠主窗口（400×540 ↔ 780×560） */
+  .pet-window {
+    width: 400px; height: 540px; max-width: 100%; max-height: calc(100vh - 110px);
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; box-shadow: var(--shadow-win);
+    display: flex; flex-direction: column; overflow: hidden; position: relative;
+    transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), height 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pet-window.expanded { width: 780px; height: 560px; }
+  .pet-window.hidden { opacity: 0; transform: translateY(20px) scale(0.95); pointer-events: none; }
+
+  /* 顶栏 */
+  .win-header {
+    height: 46px; flex-shrink: 0; padding: 0 12px;
+    border-bottom: 1px solid var(--border); background: var(--surface);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .win-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .brand-dot {
+    width: 24px; height: 24px; border-radius: 8px;
+    background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+    color: #fff; font-size: 11px; font-weight: 800; letter-spacing: -0.03em;
+    display: grid; place-items: center; flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.3);
+  }
+  .brand-text { font-size: 13.5px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; white-space: nowrap; }
+  .brand-sub {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; font-weight: 600; color: var(--text-muted);
+    background: var(--surface-soft); border: 1px solid var(--border);
+    border-radius: 999px; padding: 2px 8px; white-space: nowrap;
+  }
+  .live-dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
+  .live-dot.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2); }
+
+  .win-actions { display: flex; align-items: center; gap: 4px; }
+  .icon-btn {
+    height: 28px; padding: 0 7px;
+    border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+    border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    transition: all 0.14s ease;
+  }
+  .icon-btn:hover { background: var(--surface-hover); color: var(--text-primary); border-color: var(--border); }
+  .icon-btn.bordered { border-color: var(--border); background: var(--surface); }
+
+  /* 全局提醒横幅 */
+  .alert-banner {
+    flex-shrink: 0; background: var(--warn-bg); border-bottom: 1px solid var(--warn-bd);
+    padding: 7px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+  }
+  .alert-left { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--warn-fg); font-weight: 600; }
+  .alert-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: #ef4444; flex-shrink: 0; animation: pulse 1.6s infinite; }
+  .pulse-dot.blue { background: #3b82f6; }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5); }
+    70% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+  }
+  .alert-cta {
+    flex-shrink: 0; border: 1px solid var(--warn-bd); background: var(--surface); color: var(--warn-fg);
+    font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 999px; cursor: pointer;
+  }
+  .alert-cta:hover { background: var(--surface-hover); }
+
+  /* 主内容区 */
+  .win-body { flex: 1; min-height: 0; display: flex; background: var(--surface-soft); overflow: hidden; }
+  .col-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface-soft); }
+  .pet-window.expanded .col-main.split-left { flex: 0 0 326px; border-right: 1px solid var(--border); }
+  .col-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); overflow: hidden; }
+  .hidden { display: none !important; }
+
+  /* 通道条 */
+  .engine-bar {
+    padding: 7px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; position: relative;
+  }
+  .engine-picker {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--border); background: var(--surface-soft); color: var(--text-primary);
+    border-radius: 999px; padding: 3px 10px 3px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .engine-picker:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+  .engine-menu {
+    position: absolute; top: 40px; left: 12px; width: 256px; z-index: 25;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 6px; box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .engine-opt {
+    padding: 8px 9px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; cursor: pointer; border: 1px solid transparent;
+  }
+  .engine-opt.active { background: var(--brand-soft); border-color: var(--brand-border); color: var(--text-primary); }
+  .engine-opt.disabled { opacity: 0.6; cursor: default; }
+  .engine-opt-sub { font-size: 10.5px; color: var(--text-muted); margin-top: 2px; }
+
+  .quick-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+  .quick-chips::-webkit-scrollbar { height: 0; }
+  .chip {
+    border: 1px solid var(--border); background: var(--surface-soft); color: var(--text-secondary);
+    font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  }
+  .chip:hover { background: var(--brand-soft); color: var(--brand); border-color: var(--brand-border); }
+
+  /* 搜索与筛选 */
+  .search-wrap { padding: 8px 10px 0; background: var(--surface); flex-shrink: 0; }
+  .search-box {
+    display: flex; align-items: center; gap: 6px;
+    background: var(--surface-input); border: 1px solid var(--border); border-radius: 9px;
+    padding: 5px 9px; color: var(--text-muted);
+  }
+  .search-box:focus-within { border-color: var(--brand); background: var(--surface); }
+  .search-box input { border: 0; background: transparent; outline: none; flex: 1; font-size: 12px; color: var(--text-primary); }
+  .search-clear { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 12px; }
+
+  .filter-bar {
+    padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; gap: 6px; overflow-x: auto; flex-shrink: 0;
+  }
+  .filter-bar::-webkit-scrollbar { height: 0; }
+  .pill {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary);
+    border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .pill:hover { background: var(--surface-hover); color: var(--text-primary); }
+  .pill.active { background: var(--pill-active-bg); border-color: var(--pill-active-bg); color: var(--pill-active-fg); }
+  .pill-badge { font-size: 10px; background: #ef4444; color: #ffffff; border-radius: 999px; padding: 0 5px; line-height: 15px; font-weight: 700; }
+
+  .scroll-area { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+
+  /* 卡片 */
+  .card {
+    background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; cursor: pointer; box-shadow: var(--shadow-card);
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-card-hover); }
+  .card.selected { border-color: var(--brand); background: var(--surface-selected); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14); }
+  .card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+  .card-title { font-size: 13px; font-weight: 700; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-sub {
+    font-size: 12px; color: var(--text-secondary); line-height: 1.48;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .card-meta { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--text-muted); }
+  .card-inline-actions {
+    margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+
+  /* 厂家小图标徽标 */
+  .h-tag {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; font-weight: 700; padding: 2px 7px 2px 5px; border-radius: 7px;
+    border: 1px solid transparent; flex-shrink: 0;
+  }
+  .h-ico-badge, .h-ico-sm { display: inline-flex; flex: none; }
+  .h-svg { width: 16px; height: 16px; display: block; flex: none; }
+  :root:not([data-theme="dark"]) .h-svg-codex { filter: invert(1); }
+  .pill.active:has(.h-svg-codex) { background: var(--surface-selected); border-color: var(--brand); color: var(--text-primary); }
+  .h-cc .h-svg { filter: brightness(0) invert(1); }
+  .route-lbl { max-width: 108px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-primary); }
+  .h-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .h-codex .h-dot { background: var(--codex-dot); }
+  .h-agy .h-dot { background: var(--agy-dot); }
+  .h-dsh .h-dot { background: var(--dsh-dot); }
+  .h-cc    { color: var(--cc-fg);    background: var(--cc-bg);    border-color: var(--cc-bd); }
+  .h-cc .h-dot { background: var(--cc-dot); }
+
+  /* 状态标签 */
+  .st-tag {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid transparent; flex-shrink: 0;
+  }
+  .st-running  { background: var(--st-run-bg); color: var(--st-run-fg); border-color: var(--st-run-bd); }
+  .st-approval { background: var(--st-app-bg); color: var(--st-app-fg); border-color: var(--st-app-bd); }
+  .st-review   { background: var(--st-rev-bg); color: var(--st-rev-fg); border-color: var(--st-rev-bd); }
+  .st-done     { background: var(--st-ok-bg);  color: var(--st-ok-fg);  border-color: var(--st-ok-bd); }
+  .st-idle     { background: var(--st-idl-bg); color: var(--st-idl-fg); border-color: var(--st-idl-bd); }
+
+  /* 详情页 */
+  .detail-head {
+    padding: 9px 12px; border-bottom: 1px solid var(--border); background: var(--surface);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+  }
+  .detail-head-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .detail-title { font-size: 13px; font-weight: 700; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail-sub { font-size: 11px; color: var(--text-muted); margin-top: 1px; font-family: ui-monospace, Consolas, monospace; }
+
+  .action-strip {
+    padding: 8px 12px; border-bottom: 1px solid var(--warn-bd); background: var(--warn-bg);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+  }
+  .action-strip.running-mode { background: var(--review-bg); border-bottom-color: var(--review-bd); }
+  .action-strip-msg { font-size: 12px; font-weight: 600; color: var(--text-primary); line-height: 1.38; }
+
+  .btn-group { display: flex; gap: 5px; flex-shrink: 0; }
+  .btn {
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-primary);
+    font-size: 11.5px; font-weight: 600; padding: 5px 10px; border-radius: 8px; cursor: pointer;
+    white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .btn:hover { background: var(--surface-hover); }
+  .btn-primary { background: var(--brand); border-color: var(--brand); color: #ffffff; }
+  .btn-primary:hover { background: var(--brand-hover); }
+  .btn-ok { background: #059669; border-color: #059669; color: #ffffff; }
+  .btn-danger { background: var(--surface); border-color: rgba(239, 68, 68, 0.45); color: #ef4444; }
+  .btn-soft { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); }
+
+  /* 气泡流 */
+  .chat-feed {
+    flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--surface-soft);
+  }
+  .msg {
+    max-width: 88%; padding: 9px 12px; border-radius: 13px;
+    font-size: 12.5px; line-height: 1.55; border: 1px solid var(--border);
+    animation: msgIn 0.16s ease-out;
+  }
+  .msg-body { white-space: pre-wrap; word-break: break-word; }
+  @keyframes msgIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  .msg.from-agent { align-self: flex-start; background: var(--surface-elevated); color: var(--text-primary); border-top-left-radius: 4px; box-shadow: var(--shadow-card); }
+  .msg.from-user { align-self: flex-end; background: var(--brand); border-color: var(--brand); color: #ffffff; border-top-right-radius: 4px; }
+  .msg-meta { font-size: 10.5px; margin-bottom: 4px; opacity: 0.72; display: flex; align-items: center; gap: 6px; }
+  .msg-action-card {
+    margin-top: 8px; padding: 7px 9px; border-radius: 9px;
+    background: var(--surface-soft); border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+
+  .typing-dots { display: inline-flex; gap: 4px; align-items: center; padding: 4px 2px; }
+  .typing-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); animation: bounce 1.2s infinite ease-in-out both; }
+  .typing-dots span:nth-child(2) { animation-delay: 0.16s; }
+  .typing-dots span:nth-child(3) { animation-delay: 0.32s; }
+  @keyframes bounce { 0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); } 40% { opacity: 1; transform: scale(1.1); } }
+
+  /* 底部输入 */
+  .composer {
+    flex-shrink: 0; border-top: 1px solid var(--border); background: var(--surface);
+    padding: 8px 10px 9px; display: flex; flex-direction: column; gap: 7px;
+  }
+  .composer-tools { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .composer-row { display: flex; align-items: flex-end; gap: 6px; }
+  .composer textarea {
+    flex: 1; border: 1px solid var(--border-strong); border-radius: 10px;
+    padding: 7px 10px; font-size: 12.5px; line-height: 1.45; font-family: inherit;
+    color: var(--text-primary); background: var(--surface-input); outline: none;
+    resize: none; min-height: 34px; max-height: 92px;
+  }
+  .composer textarea:focus { border-color: var(--brand); background: var(--surface); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14); }
+  .send-btn {
+    height: 34px; padding: 0 12px; border-radius: 10px; border: 0;
+    background: var(--brand); color: #ffffff; font-size: 12px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .send-btn:hover { background: var(--brand-hover); }
+  .send-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  .flow-line { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; }
+  .arrow { color: var(--text-muted); }
+
+  /* 项目页 */
+  .section-title {
+    font-size: 11.5px; font-weight: 700; color: var(--text-muted);
+    margin: 4px 2px 2px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .harness-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .harness-tile { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 11px; padding: 9px 10px; box-shadow: var(--shadow-card); }
+  .harness-tile-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+  .harness-ver { font-size: 11px; color: var(--text-muted); }
+  .digest-box {
+    background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; font-size: 12px; color: var(--text-secondary); line-height: 1.62;
+  }
+  .empty-state { text-align: center; padding: 36px 16px; color: var(--text-muted); font-size: 12.5px; }
+
+  /* 底部 4 个一级页签 */
+  .tabbar {
+    height: 54px; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--surface);
+    display: grid; grid-template-columns: repeat(4, 1fr); padding: 5px 8px; gap: 6px;
+  }
+  .tab-btn {
+    border: 0; background: transparent; border-radius: 10px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; color: var(--text-muted); font-size: 11px; font-weight: 600; position: relative;
+  }
+  .tab-btn:hover { background: var(--surface-soft); color: var(--text-primary); }
+  .tab-btn.active { background: var(--brand-soft); color: var(--brand); }
+  .tab-dot {
+    position: absolute; top: 4px; right: 19%; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
+    background: #ef4444; color: #fff; font-size: 10px; font-weight: 700; display: grid; place-items: center;
+  }
+
+  /* 弹窗与 Toast */
+  .modal-mask {
+    position: absolute; inset: 0; background: rgba(2, 6, 23, 0.45); backdrop-filter: blur(2px);
+    display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 30;
+  }
+  .modal-box {
+    width: 100%; max-width: 344px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 15px; box-shadow: 0 20px 44px rgba(0, 0, 0, 0.28);
+    display: flex; flex-direction: column; gap: 11px;
+  }
+  .modal-title { font-size: 14px; font-weight: 700; color: var(--text-primary); }
+  .field label { display: block; font-size: 11.5px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
+  .field select, .field textarea {
+    width: 100%; border: 1px solid var(--border-strong); border-radius: 9px;
+    padding: 7px 9px; font-size: 12.5px; font-family: inherit; color: var(--text-primary); background: var(--surface-input);
+  }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 6px; }
+  .toast {
+    position: absolute; bottom: 62px; left: 50%; transform: translateX(-50%);
+    background: var(--toast-bg); color: var(--toast-fg); font-size: 12px; font-weight: 600;
+    padding: 7px 14px; border-radius: 999px; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.26);
+    z-index: 35; pointer-events: none; white-space: nowrap;
+  }
+
+  /* 悬浮桌宠 */
+  .pet-dock { position: fixed; right: 26px; bottom: 22px; z-index: 50; display: flex; align-items: center; gap: 10px; }
+  .pet-tooltip {
+    background: var(--surface); border: 1px solid var(--border); color: var(--text-primary);
+    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 999px;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+    opacity: 0; transform: translateX(6px); pointer-events: none; transition: all 0.16s ease;
+  }
+  .pet-dock:hover .pet-tooltip { opacity: 1; transform: translateX(0); }
+  .pet-fab {
+    width: 58px; height: 58px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.85);
+    background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%); color: #ffffff;
+    box-shadow: var(--shadow-pet); cursor: pointer; position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pet-fab:hover { transform: translateY(-2px) scale(1.05); }
+  .pet-eyes { display: flex; gap: 7px; margin-bottom: 3px; }
+  .pet-eye { width: 5px; height: 7px; border-radius: 999px; background: #ffffff; }
+  .pet-smile { width: 12px; height: 5px; border-bottom: 2px solid rgba(255,255,255,0.92); border-radius: 0 0 10px 10px; }
+  .pet-badge {
+    position: absolute; top: -3px; right: -3px; min-width: 20px; height: 20px; padding: 0 5px;
+    border-radius: 999px; background: #ef4444; border: 2px solid var(--surface);
+    color: #ffffff; font-size: 11px; font-weight: 800; display: grid; place-items: center;
+  }
+</style>
+</head>
+<body>
+
+  <div class="stage">
+    <div id="petWindow" class="pet-window">
+      <!-- 顶栏 -->
+      <div class="win-header">
+        <div class="win-brand">
+          <div class="brand-dot">SA</div>
+          <span class="brand-text">Super Agent</span>
+          <span class="brand-sub"><span id="healthDot" class="live-dot"></span><span id="onlineSummary">2 端在线</span></span>
+        </div>
+        <div class="win-actions">
+          <button class="icon-btn" id="btnWinTheme" onclick="toggleTheme()" title="切换白底 / 黑夜模式"></button>
+          <button class="icon-btn" onclick="refreshAll(true)" title="刷新本机 Codex 会话">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+          <button class="icon-btn bordered" id="btnToggleExpand" onclick="toggleSize()" title="切换小窗 / 双栏展开"></button>
+          <button class="icon-btn" onclick="toggleWindow(false)" title="收起到桌宠">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 全局待审批/待验收提醒横幅 -->
+      <div id="alertBanner" class="alert-banner hidden">
+        <div class="alert-left">
+          <span class="pulse-dot"></span>
+          <span class="alert-text" id="alertText"></span>
+        </div>
+        <button class="alert-cta" onclick="jumpToPending()">立即处理</button>
+      </div>
+
+      <!-- 主内容区 -->
+      <div class="win-body">
+        <div id="colMain" class="col-main">
+
+          <!-- 一级页 1：对话（Super Agent） -->
+          <div id="pageChat" class="col-main">
+            <div class="engine-bar">
+              <button class="engine-picker" onclick="toggleEngineMenu(event)" title="主控端">
+                <span class="h-ico-sm h-agy"><img class="h-svg" src="/icons/antigravity.svg?v=3" alt="AGY" /></span>
+                <span>Super Agent</span>
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <button class="icon-btn" onclick="clearSuperChat()" title="清空并开始新话题" style="font-size:11px;">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新话题
+              </button>
+              <div id="engineMenu" class="engine-menu hidden" onclick="event.stopPropagation()">
+                <div class="engine-opt active" onclick="toggleEngineMenu()">
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="h-ico-badge h-agy"><img class="h-svg" src="/icons/antigravity.svg?v=3" alt="AGY" /></span>
+                    <div>
+                      <div style="font-weight:700;">Super Agent</div>
+                      <div class="engine-opt-sub">当前主控端 · 已连 Mesh Harness</div>
+                    </div>
+                  </div>
+                  <span style="color:var(--brand); font-weight:700;">✓</span>
+                </div>
+                <div class="engine-opt disabled">
+                  <div>
+                    <div style="font-weight:600;">自有 Super Agent 服务</div>
+                    <div class="engine-opt-sub">预留接入位 · 后续可无缝切换</div>
+                  </div>
+                  <span style="font-size:10px; color:var(--text-muted);">预留</span>
+                </div>
+              </div>
+            </div>
+
+            <div id="superChatFeed" class="chat-feed"></div>
+
+            <div class="composer">
+              <div class="quick-chips">
+                <button class="chip" onclick="sendSuperQuick('查看本机最新的会话')">看全部会话</button>
+                <button class="chip" onclick="sendSuperQuick('检查有哪些运行中或待审批任务')">查运行/审批</button>
+                <button class="chip" onclick="openHandoffModal()">⇄ 发起交接</button>
+              </div>
+              <div class="composer-row">
+                <textarea id="superInput" rows="1" placeholder="输入指令，或直接发给最近活跃的会话…" onkeydown="handleTextareaKey(event, sendSuperChat)" oninput="autoGrow(this)"></textarea>
+                <button class="send-btn" onclick="sendSuperChat()">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 一级页 2：会话 -->
+          <div id="pageSessions" class="col-main hidden">
+            <div class="search-wrap">
+              <div class="search-box">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input id="sessionSearch" type="text" placeholder="搜索会话标题或内容…" oninput="state.search=this.value; renderSessions();" />
+                <button id="btnClearSearch" class="search-clear hidden" onclick="clearSearch()">✕</button>
+              </div>
+            </div>
+            <div class="filter-bar" id="harnessFilters"></div>
+            <div class="scroll-area" id="sessionList">
+              <div class="empty-state">正在读取本机会话…</div>
+            </div>
+          </div>
+
+          <!-- 一级页 3：交接 -->
+          <div id="pageHandoffs" class="col-main hidden">
+            <div class="filter-bar" style="justify-content: space-between; align-items: center;">
+              <div style="display:flex; gap:5px;" id="ticketFilters"></div>
+              <button class="btn btn-primary" style="padding:4px 9px; font-size:11px;" onclick="openHandoffModal()">+ 发起交接</button>
+            </div>
+            <div class="scroll-area" id="ticketList"></div>
+          </div>
+
+          <!-- 一级页 4：项目（仅 Codex / Antigravity） -->
+          <div id="pageProjects" class="col-main hidden">
+            <div class="scroll-area" id="projectContent"></div>
+          </div>
+
+        </div>
+
+        <!-- 会话详情（小窗二级页 / 展开右侧分栏） -->
+        <div id="colDetail" class="col-detail hidden">
+          <div class="detail-head">
+            <div class="detail-head-left">
+              <button class="icon-btn bordered" id="btnBackList" onclick="closeDetail()" title="返回列表 (Esc)">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <span id="detailIcon"></span>
+              <div style="min-width:0;">
+                <div class="detail-title" id="detailTitle">-</div>
+                <div class="detail-sub" id="detailSub">-</div>
+              </div>
+            </div>
+            <div class="win-actions">
+              <button class="icon-btn bordered" onclick="copyCurrentAddress()" title="复制会话地址">复制</button>
+              <button class="icon-btn bordered" onclick="loadSelectedMessages(true)" title="拉取最新消息">同步</button>
+            </div>
+          </div>
+
+          <div id="detailActionStrip" class="action-strip hidden"></div>
+          <div id="chatFeed" class="chat-feed"></div>
+
+          <div class="composer">
+            <div class="composer-tools">
+              <div style="display:inline-flex; background:var(--surface-soft); border:1px solid var(--border); border-radius:999px; padding:2px; gap:2px;">
+                <button id="modeChatBtn" class="pill" style="padding:2px 8px; font-size:10.5px; border:0;" onclick="setSendMode('chat')">对话(等回复)</button>
+                <button id="modeTaskBtn" class="pill active" style="padding:2px 8px; font-size:10.5px; border:0;" onclick="setSendMode('task')">后台任务</button>
+              </div>
+              <div style="display:flex; gap:5px;">
+                <button class="btn btn-soft" style="padding:3px 8px; font-size:11px;" onclick="openHandoffModal(state.selectedSessionId)">⇄ 交接索引</button>
+              </div>
+            </div>
+            <div class="composer-row">
+              <textarea id="msgInput" rows="1" placeholder="输入消息… (Enter 发送)" onkeydown="handleTextareaKey(event, sendMessage)" oninput="autoGrow(this)"></textarea>
+              <button id="btnSendMsg" class="send-btn" onclick="sendMessage()">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部 4 个一级页签 -->
+      <div class="tabbar">
+        <button class="tab-btn active" data-tab="chat" onclick="switchTab('chat')">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+          <span>对话</span>
+        </button>
+        <button class="tab-btn" data-tab="sessions" onclick="switchTab('sessions')">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>会话</span>
+          <span class="tab-dot hidden" id="dotSessions"></span>
+        </button>
+        <button class="tab-btn" data-tab="handoffs" onclick="switchTab('handoffs')">
+          <svg class="ico" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          <span>交接</span>
+          <span class="tab-dot hidden" id="dotHandoffs"></span>
+        </button>
+        <button class="tab-btn" data-tab="projects" onclick="switchTab('projects')">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span>项目</span>
+        </button>
+      </div>
+
+      <!-- 弹窗：生成交接文档索引并同步给 Codex -->
+      <div id="handoffModal" class="modal-mask hidden" onclick="closeModal('handoffModal')">
+        <div class="modal-box" onclick="event.stopPropagation()">
+          <div class="modal-title">生成交接索引（文档 + 对话过程）</div>
+          <div class="field">
+            <label>接手会话</label>
+            <select id="hoThread"></select>
+          </div>
+          <div class="field">
+            <label>交接标题</label>
+            <textarea id="hoTitle" rows="1" placeholder="例如：Mesh Harness 三模式联调交接"></textarea>
+          </div>
+          <div class="field">
+            <label>背景与当前目标</label>
+            <textarea id="hoNote" rows="2" placeholder="简述已拍板结论和目标（允许对方读完反向提问）…"></textarea>
+          </div>
+          <div class="field"><label for="hoNext">接收方下一步</label><textarea id="hoNext" rows="1" placeholder="读完索引并确认收到"></textarea></div>
+          <div class="field">
+            <label>关键文档 / 代码路径（每行一条，可选）</label>
+            <textarea id="hoDocs" rows="2" placeholder="agent-mesh/server.mjs&#10;agent-mesh/core/turns.mjs"></textarea>
+          </div>
+          <label style="display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--text-secondary); cursor:pointer;">
+            <input id="hoIncludeDialogue" type="checkbox" checked />
+            自动附带当前会话最近 4 条关键对话摘录
+          </label>
+          <div class="modal-foot">
+            <button class="btn" onclick="closeModal('handoffModal')">取消</button>
+            <button class="btn btn-primary" onclick="submitHandoff()">生成索引并同步</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 弹窗：查看交接索引 Markdown 详情 -->
+      <div id="previewModal" class="modal-mask hidden" onclick="closeModal('previewModal')">
+        <div class="modal-box" style="max-width:460px;" onclick="event.stopPropagation()">
+          <div class="modal-title" id="previewTitle">交接索引</div>
+          <pre id="previewBody" style="margin:0; max-height:280px; overflow:auto; padding:10px; border-radius:9px; background:var(--surface-input); border:1px solid var(--border); font-size:11.5px; line-height:1.5; white-space:pre-wrap; word-break:break-word;"></pre>
+          <div class="modal-foot">
+            <button class="btn" onclick="copyPreviewPath()">复制文件路径</button>
+            <button class="btn btn-primary" onclick="closeModal('previewModal')">关闭</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 弹窗：追问 / 打回重做 -->
+      <div id="reworkModal" class="modal-mask hidden" onclick="closeModal('reworkModal')">
+        <div class="modal-box" onclick="event.stopPropagation()">
+          <div class="modal-title">追问 / 打回重做</div>
+          <div class="field">
+            <label>回复或修改意见</label>
+            <textarea id="reworkReason" rows="3" placeholder="输入具体追问或修改意见，将直接投递到该会话…"></textarea>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" onclick="closeModal('reworkModal')">取消</button>
+            <button class="btn btn-danger" onclick="submitRework()">发送追问</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="toast" class="toast hidden"></div>
+    </div>
+  </div>
+
+  <!-- 悬浮桌宠 -->
+  <div class="pet-dock">
+    <div class="pet-tooltip" id="petTooltip">Mesh Harness · 点击打开</div>
+    <button class="pet-fab" onclick="toggleWindow()" title="点击展开 / 收起 Super Agent 桌宠">
+      <div class="pet-eyes"><span class="pet-eye"></span><span class="pet-eye"></span></div>
+      <div class="pet-smile"></div>
+      <span class="pet-badge hidden" id="petBadge">0</span>
+    </button>
+  </div>
+
+<script>
+const TOKEN = window.__BRIDGE_TOKEN__ || "";
+
+const ICONS = {
+  moon: `<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+  sun:  `<svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`,
+  expand: `<svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+  shrink: `<svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`
+};
+
+const VENDOR_ICON = {
+  codex: "/icons/codex.svg?v=3",
+  antigravity: "/icons/antigravity.svg?v=3",
+  agy: "/icons/antigravity.svg?v=3",
+  deepseek: "/icons/deepseek.svg?v=3",
+  "deepseek-harness": "/icons/deepseek.svg?v=3",
+  workbuddy: "/icons/workbuddy.svg?v=3",
+  doubao: "/icons/doubao.png?v=3",
+  claude: "/icons/claude.svg?v=2"
+};
+
+const HARNESS = {
+  codex:       { name: "Codex", cls: "h-codex" },
+  antigravity: { name: "AGY", cls: "h-agy" },
+  agy:         { name: "AGY", cls: "h-agy" },
+  deepseek:    { name: "DSH", cls: "h-dsh" },
+  "deepseek-harness": { name: "DSH", cls: "h-dsh" },
+  workbuddy:   { name: "WorkBuddy", cls: "h-workbuddy" },
+  doubao:      { name: "豆包", cls: "h-doubao" },
+  claude:      { name: "Claude Code", cls: "h-cc" }
+};
+
+function loadApprovedIds() {
+  try { return new Set(JSON.parse(localStorage.getItem("sa_v2_approved_turns") || "[]")); } catch { return new Set(); }
+}
+function saveApprovedIds() {
+  try { localStorage.setItem("sa_v2_approved_turns", JSON.stringify([...state.approvedTurnIds])); } catch {}
+}
+
+const state = {
+  size: "compact",
+  theme: "light",
+  sendMode: "task", // "chat" (阻塞等回复) | "task" (后台非阻塞)
+  windowOpen: true,
+  tab: "sessions",
+  search: "",
+  harnessFilter: "all",
+  ticketFilter: "running",
+  codexOnline: false,
+  onlineHarnesses: ["codex", "antigravity"],
+  codexTotal: 0,
+  codexThreads: [],
+  activeTurns: [], // GET /api/turns
+  handoffDocs: [], // GET /api/handoffs
+  previewFilePath: "",
+  approvedTurnIds: loadApprovedIds(),
+  messagesById: {},
+  selectedSessionId: null,
+  mobileDetailOpen: false,
+  reworkThreadId: null,
+  lastTurnSnapshot: "",
+  superMessages: []
+};
+
+function apiHeaders() {
+  const h = { "Content-Type": "application/json","X-Mesh-View":"dashboard" };
+  if (TOKEN) h["Authorization"] = `Bearer ${TOKEN}`;
+  return h;
+}
+async function api(url, opts = {}) {
+  const res = await fetch(url, { ...opts, headers: { ...apiHeaders(), ...(opts.headers || {}) } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function esc(str) {
+  return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function cleanText(str) {
+  return String(str || "").replace(/\s*\[codex-bridge:turn_[^\]]+\]\s*$/i, "").trim();
+}
+function fmtTime(iso) {
+  if (!iso) return "";
+  try { return new Date(iso).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }); } catch { return ""; }
+}
+function hImg(k, name) {
+  const src = VENDOR_ICON[k] || VENDOR_ICON.antigravity;
+  const themeClass = k === "codex" ? " h-svg-codex" : "";
+  return `<img class="h-svg${themeClass}" src="${src}" alt="${name}" />`;
+}
+function hIcon(k) {
+  const h = HARNESS[k] || { name: k || "Agent", cls: "h-agy" };
+  return `<span class="h-ico-badge ${h.cls}" title="${h.name}">${hImg(k, h.name)}</span>`;
+}
+function hIconSm(k) {
+  const h = HARNESS[k] || { name: k || "Agent", cls: "h-agy" };
+  return `<span class="h-ico-sm ${h.cls}" title="${h.name}">${hImg(k, h.name)}</span>`;
+}
+function hTag(k) {
+  return hIcon(k);
+}
+function routeBadges(fromH, fromLbl, toH, toLbl) {
+  const left = `${fromH ? hIconSm(fromH) : ""}<span class="route-lbl" title="${esc(fromLbl || "")}">${esc(fromLbl || "来源")}</span>`;
+  const right = `${toH ? hIconSm(toH) : ""}<span class="route-lbl" title="${esc(toLbl || "")}">${esc(toLbl || "目标")}</span>`;
+  return `${left}<span class="arrow">→</span>${right}`;
+}
+function stTag(status, label) {
+  const dot = status === "approval" ? `<span class="pulse-dot"></span>` : (status === "running" ? `<span class="pulse-dot blue"></span>` : "");
+  return `<span class="st-tag st-${status}">${dot}${label}</span>`;
+}
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 2200);
+}
+function copyText(text, label) {
+  navigator.clipboard?.writeText(text).catch(() => {});
+  showToast(label || "已复制到剪贴板");
+}
+function autoGrow(el) { el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 92) + "px"; }
+function handleTextareaKey(e, fn) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); fn(); } }
+
+/* 合并所有已检测 Harness（Codex + Antigravity 均为真实后端会话） */
+const sessionKey = row => row.harness+":"+row.thread_id;
+function listedSession(key) {return state.codexThreads.find(row=>sessionKey(row)===key);}
+function defaultSource(excludeKey) {
+  const cur = listedSession(state.selectedSessionId);
+  if (cur && sessionKey(cur) !== excludeKey) return cur;
+  return state.codexThreads.find(r => r.harness === "antigravity" && sessionKey(r) !== excludeKey)
+    || state.codexThreads.find(r => sessionKey(r) !== excludeKey)
+    || null;
+}
+function routeText(from,to){return esc(from||"历史来源")+" → "+esc(to||"历史目标");}
+function getAllSessions() {
+  const turnByThread = new Map();
+  for (const t of state.activeTurns) {
+    if (!turnByThread.has(sessionKey(t))) turnByThread.set(sessionKey(t), t);
+  }
+
+  const list = state.codexThreads.map(th => {
+    const hKey = th.harness || "codex";
+    const turn = turnByThread.get(sessionKey(th));
+    let status = "idle", statusLabel = "就绪", pendingText = "";
+    if (turn) {
+      if (turn.status === "awaiting_approval") {
+        status = "approval"; statusLabel = "待审批";
+        pendingText = "Codex 正在等待审批，请到 Codex 桌面端点击同意或拒绝";
+      } else if (turn.status === "awaiting_input") {
+        status = "approval"; statusLabel = "AI 提问中";
+        pendingText = turn.question || "对方发起了提问，等待回复澄清";
+      } else if (["dispatching", "queued", "running"].includes(turn.status)) {
+        status = "running"; statusLabel = turn.mode === "handoff" ? "交接中" : "任务中";
+        pendingText = `后台处理中 (${turn.status})…`;
+      } else if (turn.status === "delivery_uncertain") {
+        status = "review"; statusLabel = "待确认";
+        pendingText = turn.error || "投递待确认，请检查目标桌面端";
+      } else if (turn.status === "completed") {
+        status = "done";
+        statusLabel = "已回复";
+      }
+    }
+    return {
+      id: sessionKey(th),
+      harness: hKey,
+      rawHarness: th.harness || "codex",
+      title: th.label || th.title,
+      subtitle: (th.thread_id || "").slice(0, 8),
+      time: fmtTime(turn?.updated_at || th.updated_at) || "最近",
+      status, statusLabel, pendingText,
+      turn,
+      summary: turn?.reply ? cleanText(turn.reply).slice(0, 90) : (turn?.message ? `最近动态：${cleanText(turn.message)}` : "点击查看最近对话")
+    };
+  });
+
+  const rank = { approval: 0, running: 1, review: 2, done: 3, idle: 3 };
+  list.sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
+  return list;
+}
+
+/* 交接页直接以后端 GET /api/turns 为唯一真相源（覆盖 MCP + 网页全部交接） */
+function getHandoffTickets() {
+  return state.activeTurns.map(t => {
+    const mode = t.mode || "task";
+    let status = "running", statusLabel = mode === "handoff" ? "交接中" : "进行中";
+    if (t.status === "awaiting_approval") {
+      status = "approval"; statusLabel = "待审批";
+    } else if (t.status === "awaiting_input") {
+      status = "approval"; statusLabel = "AI 提问中";
+    } else if (["dispatching", "queued", "running"].includes(t.status)) {
+      status = "running"; statusLabel = mode === "handoff" ? "交接中" : "进行中";
+    } else if (t.status === "completed") {
+      status = "done"; statusLabel = mode === "handoff" ? "已同步" : "已完成";
+    } else if (t.status === "delivery_uncertain") {
+      status = "review"; statusLabel = "待确认";
+    } else {
+      status = "idle"; statusLabel = t.status === "aborted" ? "已中止" : (t.status === "failed" ? "失败" : t.status);
+    }
+    return {
+      id: String(t.turn_id || "").replace(/^(?:turn|codex|agy|dsh)_/i, "").slice(0, 8).toUpperCase(),
+      turnId: t.turn_id,
+      harness:t.harness||"codex",
+      threadId: sessionKey(t),
+      fromHarness: t.route?.from?.harness || t.source?.harness || "",
+      fromLabel: t.route?.from?.label || t.source?.thread || "外部",
+      toHarness: t.route?.to?.harness || t.harness || "codex",
+      toLabel: t.route?.to?.label || listedSession(sessionKey(t))?.label || t.title || "会话",
+      from:t.route? t.route.from.harness+" / "+t.route.from.label : t.source?.harness,
+      to:t.route? t.route.to.harness+" / "+t.route.to.label : t.harness,
+      mode,
+      handoffId: t.handoff_id || null,
+      title: t.route?.to.label || listedSession(sessionKey(t))?.label || t.title || "历史会话",
+      message: cleanText(t.message || ""),
+      reply: cleanText(t.reply || ""),
+      note: t.question || (t.reply ? cleanText(t.reply).slice(0, 140) : (t.error || cleanText(t.message || ""))),
+      status,
+      statusLabel,
+      time: fmtTime(t.updated_at || t.started_at)
+    };
+  });
+}
+
+/* 拉取真实后端数据 */
+async function refreshAll(showTip = false) {
+  try {
+    const h = await api("/health");
+    state.codexOnline = Boolean(h.ok);
+    if (Array.isArray(h.harnesses) && h.harnesses.length) {
+      state.onlineHarnesses = h.harnesses.filter(x => x.online !== false).map(x => x.harness);
+    }
+  } catch {
+    state.codexOnline = false;
+  }
+  try {
+    const [threadsData, turnsData, handoffsData] = await Promise.all([
+      api("/api/threads?directory=dashboard"),
+      api("/api/turns"),
+      api("/api/handoffs?limit=30").catch(() => ({ handoffs: [] }))
+    ]);
+    state.codexThreads = threadsData.threads || [];
+    state.codexTotal = threadsData.total || state.codexThreads.length;
+    state.activeTurns = turnsData.turns || [];
+    state.handoffDocs = handoffsData.handoffs || [];
+    state.lastTurnSnapshot = JSON.stringify([state.activeTurns.map(t => [t.turn_id, t.status, t.updated_at]), state.handoffDocs.length]);
+    if (!listedSession(state.selectedSessionId))state.selectedSessionId=state.codexThreads[0]?sessionKey(state.codexThreads[0]):null;
+    if (showTip) showToast(`已同步 ${state.codexTotal} 个 Codex 会话 · ${state.handoffDocs.length} 份交接索引`);
+  } catch (e) {
+    if (showTip) showToast(`同步失败：${e.message}`);
+  }
+  render();
+  if (state.selectedSessionId && state.selectedSessionId !== "agy-current") {
+    loadSelectedMessages(false);
+  }
+}
+
+/* 后台每 2.5s 自动同步 /api/turns 和 /api/handoffs */
+async function pollTurnsSilently() {
+  try {
+    const [turnsData, handoffsData] = await Promise.all([
+      api("/api/turns"),
+      api("/api/handoffs?limit=30").catch(() => ({ handoffs: state.handoffDocs }))
+    ]);
+    const turns = turnsData.turns || [];
+    const docs = handoffsData.handoffs || [];
+    const snap = JSON.stringify([turns.map(t => [t.turn_id, t.status, t.updated_at]), docs.length]);
+    if (snap !== state.lastTurnSnapshot) {
+      state.lastTurnSnapshot = snap;
+      state.activeTurns = turns;
+      state.handoffDocs = docs;
+      state.codexOnline = true;
+      render();
+      if (state.selectedSessionId && state.selectedSessionId !== "agy-current") {
+        loadSelectedMessages(false);
+      }
+    }
+  } catch {}
+}
+
+async function loadSelectedMessages(showTip = false) {
+  const id = state.selectedSessionId;
+  if (!id) return;
+  const session = getAllSessions().find(x => x.id === id);
+  const harness = session?.rawHarness || "codex";
+  try {
+    const data = await api(`/api/threads/${encodeURIComponent(listedSession(id).thread_id)}/messages?harness=${encodeURIComponent(harness)}&limit=30`);
+    state.messagesById[id] = data.messages || [];
+    renderDetail();
+    if (showTip) showToast("已同步最新消息");
+  } catch (e) {
+    if (showTip) showToast(`拉取失败：${e.message}`);
+  }
+}
+
+/* 界面控制 */
+function setSize(mode) {
+  state.size = mode;
+  document.getElementById("petWindow").classList.toggle("expanded", mode === "expanded");
+  document.getElementById("btnToggleExpand").innerHTML = mode === "expanded" ? `${ICONS.shrink}<span>收起</span>` : `${ICONS.expand}<span>展开</span>`;
+  render();
+}
+function toggleSize() { setSize(state.size === "compact" ? "expanded" : "compact"); }
+
+function setTheme(mode) {
+  state.theme = mode;
+  document.documentElement.setAttribute("data-theme", mode);
+  document.getElementById("btnWinTheme").innerHTML = mode === "dark" ? ICONS.sun : ICONS.moon;
+}
+function toggleTheme() { setTheme(state.theme === "light" ? "dark" : "light"); }
+
+function toggleWindow(force) {
+  state.windowOpen = typeof force === "boolean" ? force : !state.windowOpen;
+  document.getElementById("petWindow").classList.toggle("hidden", !state.windowOpen);
+}
+function toggleEngineMenu(e) { if (e) e.stopPropagation(); document.getElementById("engineMenu").classList.toggle("hidden"); }
+
+function switchTab(tab) {
+  state.tab = tab;
+  state.mobileDetailOpen = false;
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  render();
+}
+
+function openSession(id) {
+  if(!listedSession(id))return showToast("这条会话已不在活跃目录中");
+  state.selectedSessionId = id;
+  state.tab = "sessions";
+  state.mobileDetailOpen = true;
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === "sessions"));
+  render();
+  if (id !== "agy-current") loadSelectedMessages(false);
+}
+function closeDetail() { state.mobileDetailOpen = false; render(); }
+function clearSearch() { state.search = ""; document.getElementById("sessionSearch").value = ""; renderSessions(); }
+
+function jumpToPending() {
+  const all = getAllSessions();
+  const target = all.find(s => s.status === "approval") || all.find(s => s.status === "running");
+  if (target) openSession(target.id);
+}
+
+/* 渲染函数 */
+function renderBadgesAndBanner() {
+  const dot = document.getElementById("healthDot");
+  dot.className = state.codexOnline ? "live-dot" : "live-dot err";
+  document.getElementById("onlineSummary").textContent = state.codexOnline ? `${state.onlineHarnesses.length} 端在线` : "服务离线";
+
+  const all = getAllSessions();
+  const tickets = getHandoffTickets();
+  const approvals = all.filter(s => s.turn?.status === "awaiting_approval");
+  const running = tickets.filter(t => t.status === "running");
+  // 只有真正要求审批时才弹红点与顶部横幅
+  const attentionTotal = approvals.length;
+
+  const petBadge = document.getElementById("petBadge");
+  petBadge.textContent = attentionTotal;
+  petBadge.classList.toggle("hidden", attentionTotal === 0);
+  document.getElementById("petTooltip").textContent = attentionTotal > 0
+    ? `${attentionTotal} 项待审批 · 点击处理`
+    : (running.length > 0 ? `${running.length} 项任务进行中` : "Antigravity × Codex · 一切就绪");
+
+  const dotS = document.getElementById("dotSessions");
+  dotS.textContent = approvals.length;
+  dotS.classList.toggle("hidden", approvals.length === 0);
+
+  const dotH = document.getElementById("dotHandoffs");
+  const handoffBadge = approvals.length + running.length;
+  dotH.textContent = handoffBadge;
+  dotH.classList.toggle("hidden", handoffBadge === 0);
+
+  const banner = document.getElementById("alertBanner");
+  if (approvals.length > 0) {
+    banner.classList.remove("hidden");
+    document.getElementById("alertText").textContent = `待审批：${approvals[0].title}`;
+  } else {
+    banner.classList.add("hidden");
+  }
+}
+
+function renderSuperChat() {
+  const feed = document.getElementById("superChatFeed");
+  if (!state.superMessages.length) {
+    feed.innerHTML = `
+      <div style="margin:auto; text-align:center; padding:28px 18px; max-width:300px;">
+        <div style="width:42px; height:42px; margin:0 auto 12px; border-radius:13px; background:linear-gradient(135deg,#2563eb 0%,#0ea5e9 100%); color:#fff; font-weight:800; font-size:15px; display:grid; place-items:center; box-shadow:0 8px 20px rgba(37,99,235,0.22);">SA</div>
+        <div style="font-size:15px; font-weight:700; color:var(--text-primary); letter-spacing:-0.01em;">有什么可以帮你？</div>
+        <div style="font-size:12px; color:var(--text-muted); margin-top:5px;">直接提问、查进度，或派发任务给 Codex</div>
+      </div>`;
+    return;
+  }
+  feed.innerHTML = state.superMessages.map(m => `
+    <div class="msg ${m.role === "user" ? "from-user" : "from-agent"}">
+      <div class="msg-meta"><span>${esc(m.who)}</span><span>· ${m.time}</span></div>
+      <div class="msg-body">${esc(m.text)}</div>
+      ${m.action ? `
+        <div class="msg-action-card">
+          <span style="font-size:11.5px; color:var(--text-secondary); font-weight:600;">${esc(m.action.label)}</span>
+          <button class="btn btn-soft" style="padding:3px 9px; font-size:11px;" onclick="openSession('${m.action.sessionId}')">直达 →</button>
+        </div>` : ""}
+    </div>
+  `).join("");
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function clearSuperChat() {
+  state.superMessages = [];
+  renderSuperChat();
+}
+function sendSuperQuick(text) { document.getElementById("superInput").value = text; sendSuperChat(); }
+
+async function sendSuperChat() {
+  const el = document.getElementById("superInput");
+  const text = el.value.trim();
+  if (!text) return;
+  el.value = ""; el.style.height = "auto";
+  state.superMessages.push({ role: "user", who: "你", time: "刚刚", text });
+  renderSuperChat();
+
+  await refreshAll(false);
+  const codexList = state.codexThreads.filter(t => t.harness === "codex");
+  const agyList = state.codexThreads.filter(t => t.harness === "antigravity");
+  const first = codexList[0] || state.codexThreads[0];
+  const approving = getAllSessions().find(s => s.status === "approval");
+  let reply = `当前活跃会话共 ${state.codexTotal} 个（Codex ${codexList.length} 个 · Antigravity ${agyList.length} 个，已自动过滤归档）。`;
+  let action = first ? { label: `进入最新会话：${first.label || first.title}`, sessionId: sessionKey(first) } : null;
+
+  if (text.includes("审批") || text.includes("运行")) {
+    const running = getAllSessions().filter(s => s.status === "running").length;
+    reply = approving
+      ? `发现 1 个待审批会话：${approving.title}，请到 Codex 桌面端点击确认。`
+      : `当前无卡住的审批请求，进行中的 Codex 轮次有 ${running} 个。`;
+    if (approving) action = { label: `查看待审批：${approving.title}`, sessionId: approving.id };
+  }
+  state.superMessages.push({ role: "agent", who: "Super Agent · Antigravity", time: "刚刚", text: reply, action });
+  renderSuperChat();
+}
+
+function renderSessions() {
+  document.getElementById("btnClearSearch").classList.toggle("hidden", !state.search);
+  const all = getAllSessions();
+  const filters = [
+    { key: "all", label: "全部" },
+    ...state.onlineHarnesses.map(k => ({ key: k, label: (HARNESS[k] || { name: k }).name }))
+  ];
+  document.getElementById("harnessFilters").innerHTML = filters.map(f => {
+    const cnt = all.filter(s => (f.key === "all" || s.harness === f.key) && s.status === "approval").length;
+    const inner = f.key === "all" ? `<span>全部</span>` : hImg(f.key, f.label);
+    return `<button class="pill ${state.harnessFilter === f.key ? "active" : ""}" onclick="state.harnessFilter='${f.key}'; renderSessions();" title="${f.label}">
+      ${inner}${cnt > 0 ? `<span class="pill-badge">${cnt}</span>` : ""}
+    </button>`;
+  }).join("");
+
+  const q = state.search.trim().toLowerCase();
+  const list = all.filter(s => {
+    const mH = state.harnessFilter === "all" || s.harness === state.harnessFilter;
+    const mQ = !q || s.title.toLowerCase().includes(q) || s.id.toLowerCase().includes(q) || s.summary.toLowerCase().includes(q);
+    return mH && mQ;
+  });
+
+  if (!list.length) {
+    document.getElementById("sessionList").innerHTML = `<div class="empty-state">没有匹配的会话</div>`;
+    return;
+  }
+
+  document.getElementById("sessionList").innerHTML = list.map(s => `
+    <div class="card ${state.selectedSessionId === s.id && state.size === "expanded" ? "selected" : ""}" onclick="openSession('${s.id}')">
+      <div class="card-top">
+        <div style="display:flex; align-items:center; gap:7px; min-width:0;">
+          ${hIcon(s.harness)}
+          <span class="card-title">${esc(s.title)}</span>
+        </div>
+        ${stTag(s.status, s.statusLabel)}
+      </div>
+      <div class="card-sub">${esc(s.summary)}</div>
+      <div class="card-meta">
+        <span>${esc(s.subtitle.slice(0, 22))}</span>
+        <span>${esc(s.time)}</span>
+      </div>
+    </div>
+  `).join("");
+}
+
+function renderDetail() {
+  const all = getAllSessions();
+  const s = all.find(x => x.id === state.selectedSessionId);
+  if (!s) return;
+  document.getElementById("detailIcon").innerHTML = hIcon(s.harness);
+  document.getElementById("detailTitle").textContent = s.title;
+  document.getElementById("detailSub").textContent = s.time;
+  document.getElementById("btnBackList").classList.toggle("hidden", state.size === "expanded");
+
+  const strip = document.getElementById("detailActionStrip");
+  if (s.status === "approval") {
+    strip.className = "action-strip";
+    strip.innerHTML = `<div class="action-strip-msg">${esc(s.pendingText)}</div><button class="btn" onclick="refreshAll(true)">刷新状态</button>`;
+  } else if (s.status === "running") {
+    strip.className = "action-strip running-mode";
+    strip.innerHTML = `<div class="action-strip-msg">${esc(s.pendingText)}</div><span class="typing-dots"><span></span><span></span><span></span></span>`;
+  } else {
+    strip.className = "action-strip hidden";
+  }
+
+  const feed = document.getElementById("chatFeed");
+  if (s.id === "agy-current") {
+    feed.innerHTML = `
+      <div class="msg from-agent">
+        <div class="msg-meta">Antigravity (Gemini) · 当前工作区</div>
+        <div>当前工作区已连接本地 Codex Bridge（4 工具：list_threads / read_thread / send / turn_status）。\n\n点右下角「⇄ 记录交接单」或直接切换到左侧任意 Codex 会话即可开始实时多轮协作。</div>
+      </div>`;
+    return;
+  }
+
+  const msgs = state.messagesById[s.id];
+  if (!msgs) {
+    feed.innerHTML = `<div class="empty-state">正在读取真实对话记录…</div>`;
+    return;
+  }
+  if (!msgs.length) {
+    feed.innerHTML = `<div class="empty-state">该会话暂无可显示的消息记录，可以直接在下方发送第一条消息。</div>`;
+    return;
+  }
+  feed.innerHTML = msgs.map(m => `
+    <div class="msg ${m.role === "user" ? "from-user" : "from-agent"}">
+      <div class="msg-meta">${m.role === "user" ? `<span>发出方</span>` : hIconSm(s.harness)}${m.timestamp ? `<span>· ${fmtTime(m.timestamp)}</span>` : ""}</div>
+      <div class="msg-body">${esc(cleanText(m.text))}</div>
+    </div>
+  `).join("");
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function renderHandoffs() {
+  const filters = [
+    { key: "running", label: "进行中" },
+    { key: "task", label: "后台任务" },
+    { key: "handoff", label: "交接索引" },
+    { key: "all", label: "全部" }
+  ];
+  document.getElementById("ticketFilters").innerHTML = filters.map(f => `
+    <button class="pill ${state.ticketFilter === f.key ? "active" : ""}" onclick="state.ticketFilter='${f.key}'; renderHandoffs();">${f.label}</button>
+  `).join("");
+
+  const container = document.getElementById("ticketList");
+  const modeLabel = { chat: "对话", task: "后台任务", handoff: "交接同步" };
+
+  // 1) 交接索引文档卡片
+  const showDocs = state.ticketFilter === "all" || state.ticketFilter === "handoff";
+  const docCards = showDocs ? state.handoffDocs.map(h => `
+    <div class="card" onclick="openHandoffPreview('${h.id}')">
+      <div class="card-top">
+        <div class="flow-line">${routeBadges(h.from_harness, h.source_title || "", h.to_harness, h.target_title || "")} <span class="st-tag st-done">交接索引</span></div>
+        <span style="font-size:11px; color:var(--text-muted);">${fmtTime(h.created_at)}</span>
+      </div>
+      <div class="card-title" style="margin-bottom:4px;">${esc(h.id)} · ${esc(h.title)}</div>
+      <div class="card-sub">${esc(h.summary || "文档与对话过程索引包")}</div>
+      <div class="card-meta">
+        <span>文档 ${h.docs_count || 0} · 对话摘录 ${h.dialogue_count || 0}</span>
+        <span style="color:var(--brand); font-weight:600;">预览索引 →</span>
+      </div>
+    </div>
+  `) : [];
+
+  // 2) 后台任务 / 轮次卡片
+  const showTurns = state.ticketFilter !== "handoff";
+  const tickets = getHandoffTickets().filter(t => {
+    if (state.ticketFilter === "task") return t.mode === "task" || t.mode === "chat";
+    if (state.ticketFilter === "running") return t.status === "running" || t.status === "approval";
+    return true;
+  });
+  const turnCards = showTurns ? tickets.map(t => `
+    <div class="card" onclick="openSession('${t.threadId}')">
+      <div class="card-top">
+        <div class="flow-line">${routeBadges(t.fromHarness, t.fromLabel, t.toHarness, t.toLabel)} <span style="font-size:10.5px; color:var(--text-muted); font-weight:600; flex-shrink:0;">${modeLabel[t.mode] || "任务"}</span></div>
+        ${stTag(t.status, t.statusLabel)}
+      </div>
+      <div class="card-title" style="margin-bottom:4px;">${esc(t.title)}</div>
+      <div class="card-sub">${esc(t.note)}</div>
+      <div class="card-meta">
+        <span style="display:inline-flex; align-items:center; gap:5px;">${hIconSm(t.harness)}<span>${esc(t.id)} · ${esc(t.time)}</span></span>
+        <span style="display:inline-flex; align-items:center; gap:8px;">
+          ${t.handoffId ? `<button class="btn" style="padding:2px 8px; font-size:11px;" onclick="event.stopPropagation(); openHandoffPreview('${t.handoffId}')">看索引</button>` : ""}
+          <button class="btn" style="padding:2px 8px; font-size:11px;" onclick="event.stopPropagation(); openReworkModal('${t.turnId}')">${t.status === "approval" ? "回复澄清" : "追问"}</button>
+          <span style="color:var(--brand); font-weight:600;">看会话 →</span>
+        </span>
+      </div>
+    </div>
+  `) : [];
+
+  const allCards = [...docCards, ...turnCards];
+  if (!allCards.length) {
+    container.innerHTML = state.ticketFilter === "running"
+      ? `<div class="empty-state">当前没有进行中的任务<br/><button class="btn" style="margin-top:10px;" onclick="state.ticketFilter='all'; renderHandoffs();">查看全部历史</button></div>`
+      : `<div class="empty-state">暂无记录<br/><button class="btn btn-primary" style="margin-top:10px;" onclick="openHandoffModal()">+ 生成交接索引并同步</button></div>`;
+    return;
+  }
+  container.innerHTML = allCards.join("");
+}
+
+function renderProjects() {
+  const tickets = getHandoffTickets();
+  const counts = {};
+  for (const t of state.codexThreads) counts[t.harness] = (counts[t.harness] || 0) + 1;
+  const tiles = state.onlineHarnesses.map(k => `
+      <div class="harness-tile">
+        <div class="harness-tile-top">${hTag(k)}<span class="${state.codexOnline ? "live-dot" : "live-dot err"}"></span></div>
+        <div class="harness-ver">${state.codexOnline ? `在线 · ${counts[k] || 0} 活跃会话` : "服务离线"}</div>
+      </div>`).join("");
+  const digestLines = state.onlineHarnesses.map(k => `- ${(HARNESS[k] || { name: k }).name}：在线（${counts[k] || 0} 个活跃会话）`);
+  digestLines.push(`- 累计跨端轮次：${tickets.length} 条`);
+  const digestPlain = digestLines.join("\n");
+
+  document.getElementById("projectContent").innerHTML = `
+    <div class="section-title"><span>已接入的 Harness（${state.onlineHarnesses.length} 端）</span><span style="color:#10b981;">${state.codexOnline ? "全部在线" : "检查服务"}</span></div>
+    <div class="harness-grid">${tiles}</div>
+    <div class="section-title" style="margin-top:8px;"><span>当前联调节点</span></div>
+    <div class="card" onclick="switchTab('sessions')">
+      <div class="card-top">
+        <span class="card-title">Mesh Harness Hub</span>
+        <span style="font-size:11px; color:var(--brand); font-weight:600;">看会话 →</span>
+      </div>
+      <div style="font-size:11px; color:var(--text-muted); margin-bottom:8px;">http://127.0.0.1:4321</div>
+      <div style="display:flex; gap:5px; flex-wrap:wrap;">${state.onlineHarnesses.map(k => hTag(k)).join("")}</div>
+    </div>
+    <div class="section-title" style="margin-top:8px;">
+      <span>实时简报 (Digest)</span>
+      <button class="btn" style="padding:2px 8px; font-size:11px;" onclick="copyText(\`${digestPlain}\`, '已复制实时简报')">复制简报</button>
+    </div>
+    <div class="digest-box">${digestLines.join("<br/>")}</div>
+  `;
+}
+
+function renderLayout() {
+  const isExpanded = state.size === "expanded";
+  const colMain = document.getElementById("colMain");
+  const colDetail = document.getElementById("colDetail");
+
+  document.getElementById("pageChat").classList.toggle("hidden", state.tab !== "chat");
+  document.getElementById("pageSessions").classList.toggle("hidden", state.tab !== "sessions");
+  document.getElementById("pageHandoffs").classList.toggle("hidden", state.tab !== "handoffs");
+  document.getElementById("pageProjects").classList.toggle("hidden", state.tab !== "projects");
+
+  if (isExpanded) {
+    colMain.classList.remove("hidden");
+    if (state.tab === "sessions") {
+      colMain.classList.add("split-left");
+      colDetail.classList.remove("hidden");
+    } else {
+      colMain.classList.remove("split-left");
+      colDetail.classList.add("hidden");
+    }
+  } else {
+    colMain.classList.remove("split-left");
+    if (state.tab === "sessions" && state.mobileDetailOpen) {
+      colMain.classList.add("hidden");
+      colDetail.classList.remove("hidden");
+    } else {
+      colMain.classList.remove("hidden");
+      colDetail.classList.add("hidden");
+    }
+  }
+}
+
+function render() {
+  renderBadgesAndBanner();
+  renderLayout();
+  renderSuperChat();
+  renderSessions();
+  renderDetail();
+  renderHandoffs();
+  renderProjects();
+}
+
+function setSendMode(mode) {
+  state.sendMode = mode;
+  document.getElementById("modeChatBtn").classList.toggle("active", mode === "chat");
+  document.getElementById("modeTaskBtn").classList.toggle("active", mode === "task");
+  document.getElementById("msgInput").placeholder = mode === "chat"
+    ? "简单对话：发送后同步等待 Codex 回复… (Enter 发送)"
+    : "后台任务：发送后立即返回，后台轮询进度… (Enter 发送)";
+}
+
+/* 真实发送消息到 Codex Desktop（支持 对话阻塞 / 后台任务非阻塞） */
+async function sendMessage() {
+  const id = state.selectedSessionId;
+  if (!id) return showToast("请先选择一个会话");
+  const session = getAllSessions().find(x => x.id === id);
+  const harness = session?.rawHarness || "codex";
+  const el = document.getElementById("msgInput");
+  const text = el.value.trim();
+  if (!text) return;
+
+  const mode = state.sendMode;
+  const wait = mode === "chat";
+  const btn = document.getElementById("btnSendMsg");
+  btn.disabled = true;
+  if (wait) showToast("对话模式：正在等待回复…");
+  try {
+    const res = await api("/api/send", {
+      method: "POST",
+      body: JSON.stringify({ harness, thread: listedSession(id).thread_id, message: text, mode, wait, timeout_sec: 180 })
+    });
+    if (res.status === "delivery_uncertain") {
+      showToast("投递待确认，已保留原文，请检查 Codex 桌面端");
+    } else {
+      el.value = ""; el.style.height = "auto";
+      showToast(wait ? (res.status === "completed" ? "目标会话已回复" : `状态：${res.status}`) : "后台任务已布置，正在轮询进度");
+    }
+    await refreshAll(false);
+  } catch (e) {
+    showToast(`发送失败：${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* 交接索引创建与预览（文档路径 + 关键对话摘录） */
+function openHandoffModal(presetThreadId) {
+  const sel = document.getElementById("hoThread");
+  if (!state.codexThreads.length) return showToast("未检测到 Codex 会话，请先刷新");
+  sel.replaceChildren(new Option("选择接手会话",""),...state.codexThreads.map(row=>new Option(row.harness+" / "+row.label,sessionKey(row))));
+  if(presetThreadId)sel.value=presetThreadId;
+  document.getElementById("hoTitle").value = "";
+  document.getElementById("hoNote").value = "";
+  document.getElementById("hoDocs").value = "";
+  document.getElementById("hoNext").value = "";
+  document.getElementById("handoffModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("hoTitle").focus(), 40);
+}
+
+async function submitHandoff() {
+  const threadId = document.getElementById("hoThread").value;
+  const title = document.getElementById("hoTitle").value.trim() || "跨端上下文交接";
+  const summary = document.getElementById("hoNote").value.trim();
+  const docs = document.getElementById("hoDocs").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const includeDialogue = document.getElementById("hoIncludeDialogue").checked;
+  const target=listedSession(threadId);
+  const source=defaultSource(threadId);
+  if(!target)return showToast("请选择接手会话");
+  if (!summary && !docs.length) return showToast("请至少填写背景目标或文档路径");
+  try {
+    const recentMsgs=includeDialogue && source?(await api("/api/threads/"+encodeURIComponent(source.thread_id)+"/messages?harness="+source.harness+"&limit=4")).messages.map(m=>({role:m.role,text:cleanText(m.text),message_number:m.message_number})):[];
+    const res = await api("/api/handoffs", {
+      method: "POST",
+      body: JSON.stringify({
+        title, summary, docs, dialogue: recentMsgs,
+        next_step:document.getElementById("hoNext").value.trim(),to_harness:target.harness,
+        from_harness:source?.harness || "antigravity",source_thread:source?.thread_id || null,
+        target_thread: target.thread_id,
+        dispatch: true
+      })
+    });
+    closeModal("handoffModal");
+    showToast(`已生成交接索引 ${res.handoff.id} 并提交到接手会话`);
+    await refreshAll(false);
+    switchTab("handoffs");
+  } catch (e) {
+    showToast(`交接失败：${e.message}`);
+  }
+}
+
+async function openHandoffPreview(id) {
+  try {
+    const data = await api(`/api/handoffs/${encodeURIComponent(id)}`);
+    state.previewFilePath = data.file_path || "";
+    document.getElementById("previewTitle").textContent = `${data.id} · ${data.title}`;
+    document.getElementById("previewBody").textContent = data.markdown || "(空)";
+    document.getElementById("previewModal").classList.remove("hidden");
+  } catch (e) {
+    showToast(`读取索引失败：${e.message}`);
+  }
+}
+function copyPreviewPath() {
+  if (!state.previewFilePath) return;
+  copyText(state.previewFilePath, "已复制索引文件路径");
+}
+
+function approveTicket(turnId) {
+  state.approvedTurnIds.add(turnId);
+  saveApprovedIds();
+  showToast("已验收通过");
+  render();
+}
+
+function openReworkModal(turnId) {
+  state.reworkTurnId=turnId;
+  document.getElementById("reworkReason").value = "";
+  document.getElementById("reworkModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("reworkReason").focus(), 40);
+}
+
+async function submitRework() {
+  const reason = document.getElementById("reworkReason").value.trim();
+  const turn=state.activeTurns.find(t=>t.turn_id===state.reworkTurnId);
+  closeModal("reworkModal");
+  if (!turn || !reason) return;
+  try {
+    const from=turn.route?.from || turn.source;
+    const res = await api("/api/send", {
+      method: "POST",
+      body: JSON.stringify({harness:turn.harness,thread:turn.thread_id,...(from?{source_harness:from.harness,source_thread:from.thread}:{}),message:reason,wait:false})
+    });
+    showToast(res.status === "delivery_uncertain" ? "投递待确认，请检查 Codex 桌面端" : "已向接手会话发出追问");
+    await refreshAll(false);
+  } catch (e) {
+    showToast(`发送失败：${e.message}`);
+  }
+}
+
+function copyCurrentAddress() {
+  const row=listedSession(state.selectedSessionId);
+  if(row)copyText(row.needs_id?row.thread_id:row.title,"已复制会话地址");
+}
+function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+
+document.addEventListener("click", () => document.getElementById("engineMenu").classList.add("hidden"));
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!document.getElementById("handoffModal").classList.contains("hidden")) return closeModal("handoffModal");
+  if (!document.getElementById("reworkModal").classList.contains("hidden")) return closeModal("reworkModal");
+  if (!document.getElementById("engineMenu").classList.contains("hidden")) return document.getElementById("engineMenu").classList.add("hidden");
+  if (state.size === "compact" && state.tab === "sessions" && state.mobileDetailOpen) closeDetail();
+});
+
+setTheme("light");
+setSize("compact");
+switchTab("sessions");
+refreshAll(false);
+setInterval(pollTurnsSilently, 2500);
+</script>
+</body>
+</html>

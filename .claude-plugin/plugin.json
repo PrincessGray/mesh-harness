@@ -1,0 +1,9 @@
+{
+  "name": "mesh-harness",
+  "description": "Local cross-harness messaging, handoffs and one-time pairing.",
+  "version": "0.1.0",
+  "author": { "name": "PrincessGray" },
+  "license": "LGPL-3.0-only",
+  "skills": ["./skills/mesh-harness", "./skills/mesh-link"],
+  "mcpServers": "./.mcp.json"
+}

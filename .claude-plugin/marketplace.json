@@ -1,0 +1,12 @@
+{
+  "name": "princessgray",
+  "description": "Local multi-harness collaboration and one-time agent handoffs.",
+  "owner": { "name": "PrincessGray" },
+  "plugins": [
+    {
+      "name": "mesh-harness",
+      "source": "./",
+      "description": "Mesh Harness local MCP and mesh-link handoffs."
+    }
+  ]
+}
