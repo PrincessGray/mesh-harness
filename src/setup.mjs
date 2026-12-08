@@ -1,0 +1,284 @@
+#!/usr/bin/env node
+/**
+ * Mesh Harness One-Command Installer (Zero-Dependency Node 22+ ESM)
+ * Auto-detects installed harnesses (Codex, Antigravity, DeepSeek Harness),
+ * wires MCP / Sidecar / Plugin configs idempotently, and installs per-host Skills.
+ */
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const pkgRoot = fileURLToPath(new URL("../", import.meta.url));
+const toPosix = (p) => p.replace(/\\/g, "/");
+
+function backupOnce(filePath, dryRun) {
+  if (!fs.existsSync(filePath)) return;
+  const bak = `${filePath}.before-agent-mesh.bak`;
+  if (!fs.existsSync(bak) && !dryRun) {
+    fs.copyFileSync(filePath, bak);
+  }
+}
+
+function writeText(filePath, content, dryRun) {
+  if (dryRun) return;
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, "utf8");
+}
+
+function installSkill(destDir, skillFileName, dryRun) {
+  const srcRoot = path.join(pkgRoot, "skills", "agent-mesh");
+  const skillSrc = path.join(srcRoot, skillFileName);
+  const refDirSrc = path.join(srcRoot, "references");
+  if (!dryRun) {
+    fs.mkdirSync(path.join(destDir, "references"), { recursive: true });
+    fs.copyFileSync(skillSrc, path.join(destDir, "SKILL.md"));
+    if (fs.existsSync(refDirSrc)) {
+      for (const entry of fs.readdirSync(refDirSrc)) {
+        const s = path.join(refDirSrc, entry);
+        if (fs.statSync(s).isFile()) fs.copyFileSync(s, path.join(destDir, "references", entry));
+      }
+    }
+  }
+  return path.join(destDir, "SKILL.md");
+}
+
+function upsertCodexToml(raw, nodeExe, mcpScript, meshUrl) {
+  const block = [
+    "[mcp_servers.agent-mesh]",
+    `command = '${nodeExe}'`,
+    `args = ['${toPosix(mcpScript)}']`,
+    ...(meshUrl ? ["", "[mcp_servers.agent-mesh.env]", `AGENT_MESH_URL = "${meshUrl}"`] : []),
+  ].join("\n");
+
+  const sectionRe = /\[mcp_servers\.agent-mesh\][\s\S]*?(?=\r?\n\[(?!mcp_servers\.agent-mesh\.)|$)/;
+  if (sectionRe.test(raw)) {
+    return raw.replace(sectionRe, block);
+  }
+  const sep = raw.trim().length ? "\n\n" : "";
+  return `${raw.trimEnd()}${sep}${block}\n`;
+}
+
+function upsertDshPatchYaml(raw, pluginPath) {
+  const entry = `      name: '${toPosix(pluginPath)}'`;
+  const idRe = /(id:\s*agent-mesh-live\r?\n\s*)name:\s*['"]?[^\r\n'"]+['"]?/;
+  if (idRe.test(raw)) {
+    return raw.replace(idRe, `$1name: '${toPosix(pluginPath)}'`);
+  }
+  const snippet = `\n- insert:\n    - id: agent-mesh-live\n${entry}\n`;
+  return `${raw.trimEnd()}${snippet}`;
+}
+
+function detectOnDemandClis(env = process.env) {
+  const localAppData = env.LOCALAPPDATA || "";
+  const doubaoCli = env.AGENT_MESH_DOUBAO_CLI || (localAppData && path.join(localAppData, "doubao_cli", "app", "current", "doubao.exe"));
+  const workbuddyExe = env.AGENT_MESH_WORKBUDDY_EXE || (localAppData && path.join(localAppData, "Programs", "WorkBuddyAI", "WorkBuddyAI.exe"));
+  const workbuddyCli = env.AGENT_MESH_WORKBUDDY_CLI ||
+    (workbuddyExe && path.join(path.dirname(workbuddyExe), "resources", "app.asar.unpacked", "cli", "dist", "codebuddy-lite-wb.mjs"));
+
+  return [
+    {
+      harness: "doubao",
+      policy: "on_demand",
+      cliInstalled: Boolean(doubaoCli && fs.existsSync(doubaoCli)),
+      note: "不预装豆包 CLI，首次需要自动向豆包发消息时再检测并提示按需安装。",
+    },
+    {
+      harness: "workbuddy",
+      policy: "on_demand",
+      cliInstalled: Boolean(workbuddyCli && fs.existsSync(workbuddyCli)),
+      note: "不预装 WorkBuddy CLI，首次需要自动向 WorkBuddy 发消息时再检测并提示按需安装。",
+    },
+  ];
+}
+
+const HOST_RESTART_SPECS = {
+  codex: {
+    winProcess: "Codex",
+    winLaunch: "codex://",
+    macApp: "Codex",
+  },
+  antigravity: {
+    winProcess: "Antigravity",
+    winFallbackExe: (env) => env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs", "antigravity", "Antigravity.exe"),
+    macApp: "Antigravity",
+  },
+  deepseek: {
+    winProcess: "DeepSeek Harness",
+    winFallbackExe: (env) => env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs", "DeepSeek Harness", "DeepSeek Harness.exe"),
+    macApp: "DeepSeek Harness",
+  },
+};
+
+export function defaultRestartHost(harness, { platform = process.platform, env = process.env } = {}) {
+  const spec = HOST_RESTART_SPECS[harness];
+  if (!spec) return { harness, status: "unsupported" };
+
+  if (platform === "win32") {
+    const powershell = path.join(env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const procName = spec.winProcess.replace(/'/g, "''");
+    let runningPath = "";
+    try {
+      const out = execFileSync(
+        powershell,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `$p = Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { if ($p.Path) { $p.Path } else { 'RUNNING' } }`,
+        ],
+        { encoding: "utf8", windowsHide: true, timeout: 5000 }
+      ).trim();
+      runningPath = out;
+    } catch {
+      runningPath = "";
+    }
+    if (!runningPath) return { harness, status: "not_running" };
+
+    const launchTarget = spec.winLaunch || (runningPath !== "RUNNING" ? runningPath : spec.winFallbackExe?.(env) || "");
+    if (!launchTarget) return { harness, status: "skipped", reason: "launch_target_not_found" };
+
+    const safeTarget = launchTarget.replace(/'/g, "''");
+    const psScript = [
+      "Start-Sleep -Seconds 2",
+      `Stop-Process -Name '${procName}' -Force -ErrorAction SilentlyContinue`,
+      "Start-Sleep -Seconds 1",
+      `Start-Process -FilePath '${safeTarget}'`,
+    ].join("; ");
+
+    const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psScript], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.unref();
+    return { harness, status: "scheduled", target: launchTarget };
+  }
+
+  if (platform === "darwin") {
+    try {
+      execFileSync("pgrep", ["-x", spec.macApp], { stdio: "ignore", timeout: 3000 });
+    } catch {
+      return { harness, status: "not_running" };
+    }
+    const app = spec.macApp.replace(/"/g, '\\"');
+    const sh = `sleep 2; osascript -e 'quit app "${app}"' >/dev/null 2>&1; sleep 1; open -a "${app}"`;
+    const child = spawn("/bin/sh", ["-c", sh], { detached: true, stdio: "ignore" });
+    child.unref();
+    return { harness, status: "scheduled", target: spec.macApp };
+  }
+
+  return { harness, status: "unsupported", reason: `platform ${platform}` };
+}
+
+export function runSetup(options = {}) {
+  const home = options.homeDir || os.homedir();
+  const root = options.repoDir || pkgRoot;
+  const nodeExe = options.nodeExe || process.execPath;
+  const port = Number(options.port || process.env.AGENT_MESH_PORT || 4321);
+  const meshUrl = `http://127.0.0.1:${port}`;
+  const dryRun = Boolean(options.dryRun);
+  const shouldRestart = Boolean(options.restart);
+  const restartHost = options.restartRunner || defaultRestartHost;
+
+  const mcpScript = path.join(root, "src", "mcp.mjs");
+  const sidecarScript = path.join(root, "src", "core", "adapters", "desktop-sidecar.mjs");
+  const dshPluginScript = path.join(root, "src", "core", "adapters", "deepseek-plugin.mjs");
+
+  const report = {
+    dryRun,
+    meshUrl,
+    installed: [],
+    skipped: [],
+    onDemand: detectOnDemandClis(options.env || process.env),
+    restarts: [],
+  };
+
+  // 1. Codex
+  const codexDir = path.join(home, ".codex");
+  if (fs.existsSync(codexDir)) {
+    const configPath = path.join(codexDir, "config.toml");
+    const current = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : "";
+    backupOnce(configPath, dryRun);
+    writeText(configPath, upsertCodexToml(current, nodeExe, mcpScript, options.port ? meshUrl : undefined), dryRun);
+    const skillPath = installSkill(path.join(codexDir, "skills", "agent-mesh"), "SKILL.md", dryRun);
+    report.installed.push({ harness: "codex", config: configPath, skill: skillPath });
+  } else {
+    report.skipped.push({ harness: "codex", reason: `${codexDir} not found` });
+  }
+
+  // 2. Antigravity
+  const agyDir = path.join(home, ".gemini", "antigravity");
+  const geminiConfigDir = path.join(home, ".gemini", "config");
+  if (fs.existsSync(agyDir) || fs.existsSync(geminiConfigDir)) {
+    const mcpConfigPath = path.join(geminiConfigDir, "mcp_config.json");
+    let cfg = { mcpServers: {} };
+    if (fs.existsSync(mcpConfigPath)) {
+      try {
+        cfg = JSON.parse(fs.readFileSync(mcpConfigPath, "utf8")) || { mcpServers: {} };
+      } catch {
+        cfg = { mcpServers: {} };
+      }
+    }
+    cfg.mcpServers = cfg.mcpServers || {};
+    cfg.mcpServers["agent-mesh"] = {
+      command: toPosix(nodeExe),
+      args: [toPosix(mcpScript)],
+      ...(options.port ? { env: { AGENT_MESH_URL: meshUrl } } : {}),
+    };
+    backupOnce(mcpConfigPath, dryRun);
+    writeText(mcpConfigPath, `${JSON.stringify(cfg, null, 2)}\n`, dryRun);
+
+    const sidecarPath = path.join(geminiConfigDir, "sidecars", "agent-mesh-route", "sidecar.json");
+    const sidecarCfg = {
+      display_name: "Mesh Harness",
+      description: "Deliver pending Mesh Harness messages to their specified Antigravity desktop conversations.",
+      command: nodeExe,
+      args: [toPosix(sidecarScript)],
+      restart_policy: "on-failure",
+    };
+    writeText(sidecarPath, `${JSON.stringify(sidecarCfg, null, 2)}\n`, dryRun);
+
+    const skillPath = installSkill(path.join(agyDir, "skills", "agent-mesh"), "SKILL.antigravity.md", dryRun);
+    report.installed.push({ harness: "antigravity", config: mcpConfigPath, sidecar: sidecarPath, skill: skillPath });
+  } else {
+    report.skipped.push({ harness: "antigravity", reason: `${agyDir} not found` });
+  }
+
+  // 3. DeepSeek Harness
+  const dshDesktopDir = path.join(home, ".dsh", "profiles", "desktop");
+  if (fs.existsSync(dshDesktopDir)) {
+    const patchPath = path.join(dshDesktopDir, "cordis.patch.yml");
+    const current = fs.existsSync(patchPath) ? fs.readFileSync(patchPath, "utf8") : "";
+    backupOnce(patchPath, dryRun);
+    writeText(patchPath, upsertDshPatchYaml(current, dshPluginScript), dryRun);
+    report.installed.push({ harness: "deepseek", config: patchPath });
+  } else {
+    report.skipped.push({ harness: "deepseek", reason: `${dshDesktopDir} not found` });
+  }
+
+  // 4. Restart configured hosts so new MCP / Sidecar / Plugin configs take effect
+  for (const item of report.installed) {
+    if (dryRun) {
+      report.restarts.push({ harness: item.harness, status: "skipped", reason: "dry_run" });
+    } else if (!shouldRestart) {
+      report.restarts.push({ harness: item.harness, status: "skipped", reason: "no_restart" });
+    } else {
+      report.restarts.push(restartHost(item.harness, { env: options.env || process.env }));
+    }
+  }
+
+  return report;
+}
+
+const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isMain) {
+  const args = process.argv.slice(2);
+  const dryRun = args.includes("--dry-run");
+  const noRestart = args.includes("--no-restart");
+  const portIdx = args.indexOf("--port");
+  const port = portIdx >= 0 ? Number(args[portIdx + 1]) : undefined;
+  const result = runSetup({ dryRun, port, restart: !dryRun && !noRestart });
+  console.log(JSON.stringify(result, null, 2));
+}

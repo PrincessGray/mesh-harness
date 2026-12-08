@@ -24,7 +24,7 @@
 | 在 Claude Code / Copilot CLI 安装插件 | `/plugin marketplace add PrincessGray/mesh-harness`，再执行 `/plugin install mesh-harness@princessgray` |
 | 拿一次性口令连接对方 Agent（免安装） | 将对方发来的完整分享语直接交给你的 Agent 即可提问并等待回复 |
 
-从源码运行也可直接 `git clone https://github.com/PrincessGray/mesh-harness.git && cd mesh-harness && node cli.mjs install && node cli.mjs start`。
+从源码运行也可直接 `git clone https://github.com/PrincessGray/mesh-harness.git && cd mesh-harness && node bin/mesh-harness.mjs install && node bin/mesh-harness.mjs start`。
 
 ---
 

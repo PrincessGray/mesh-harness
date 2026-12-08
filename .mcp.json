@@ -3,7 +3,7 @@
     "agent-mesh": {
       "type": "stdio",
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp.mjs"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/mcp.mjs"]
     }
   }
 }

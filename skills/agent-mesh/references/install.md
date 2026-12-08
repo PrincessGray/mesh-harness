@@ -10,7 +10,7 @@ cd agent-mesh
 npm run setup
 npm start
 ```
-`npm run setup` 会自动检测本机已安装的宿主（Codex / Antigravity / DeepSeek Harness），备份原配置后幂等写入 MCP / Sidecar / 插件与对应 Skill，并**自动重启已运行的对应客户端**使新配置立即生效（加 `node setup.mjs --dry-run` 可先预览；加 `--no-restart` 可跳过自动重启）。
+`npm run setup` 会自动检测本机已安装的宿主（Codex / Antigravity / DeepSeek Harness），备份原配置后幂等写入 MCP / Sidecar / 插件与对应 Skill，并**自动重启已运行的对应客户端**使新配置立即生效（加 `node src/setup.mjs --dry-run` 可先预览；加 `--no-restart` 可跳过自动重启）。
 
 > **三方 CLI 按需安装策略**：安装器不会预装体积较大的豆包 CLI / WorkBuddy CLI；仅在首次需要自动向它们发消息且本地缺失对应 CLI 时，才会返回提示并征得用户同意后再按需安装。
 

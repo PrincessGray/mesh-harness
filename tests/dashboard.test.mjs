@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import vm from "node:vm";
+import { createBridgeHttpServer } from "../src/server.mjs";
+
+test("account and cloud controls start hidden until confirmed, including with a cached account",async()=>{
+  const html=await readFile(new URL("../src/ui/index.html",import.meta.url),"utf8");
+  const app=await readFile(new URL("../src/ui/app.mjs",import.meta.url),"utf8");
+  const nodes=new Map(), flags=new Set();
+  const element=id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);};
+  const ctx=vm.createContext({$:element, document:{querySelector:element, documentElement:{
+    toggleAttribute:(key,on)=>on?flags.add(key):flags.delete(key)}},
+    account:{configured:true,account_id:"alice"},identityReady:false});
+  vm.runInContext(app.match(/^function paintAccount\(\)[^]*?^}/m)[0],ctx);
+  for(const [ready,configured,tab] of [[false,true,"群聊"],[true,true,"组网"],[true,false,"群聊"]]){
+    ctx.identityReady=ready;ctx.account.configured=configured;
+    vm.runInContext("paintAccount()",ctx);
+    assert.equal(flags.has("data-cloud"),ready&&configured);
+    assert.equal(element('[data-tab="messages"]').textContent,tab);
+  }
+  for(const id of ["accountBtn","activeChannels","openPairStrip","openPairBtnTop","contactConns","permanentSection"])
+    assert.match(html,new RegExp('id="'+id+'" data-cloud-only'));
+  assert.match(html,/data-tab="messages">群聊/);
+});
+
+test("dashboard routes serve the packaged UI, its modules and icons", async t => {
+  const server = createBridgeHttpServer({ bridge: {}, token: "test" });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = "http://127.0.0.1:" + server.address().port;
+  for (const route of ["/", "/ui"]) {
+    const response = await fetch(base + route);
+    assert.equal(response.status, 200, route);
+    const source = await readFile(new URL("../src/ui/index.html", import.meta.url), "utf8");
+    const expected = source.replace("</head>", '<script>window.__BRIDGE_TOKEN__="test";</script>\n</head>');
+    assert.equal(await response.text(), expected);
+  }
+  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs"]) {
+    const module = await fetch(base + path);
+    assert.equal(module.status, 200, path);
+    assert.match(module.headers.get("content-type"), /javascript/);
+  }
+  for (const [file, type] of [
+    ["mesh.svg", "image/svg+xml"], ["codex.svg", "image/svg+xml"], ["antigravity.svg", "image/svg+xml"], ["deepseek.svg", "image/svg+xml"],
+    ["doubao.png", "image/png"], ["workbuddy.svg", "image/svg+xml"],
+  ]) {
+    const response = await fetch(base + "/icons/" + file);
+    assert.equal(response.status, 200, file);
+    assert.equal(response.headers.get("content-type")?.split(";")[0], type, file);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(new URL("../src/ui/icons/" + file, import.meta.url)), file);
+  }
+  for (const route of ["/demo", "/legacy"]) {
+    assert.equal((await fetch(base + route,{headers:{authorization:"Bearer test"}})).status,404,route);
+  }
+  assert.equal((await fetch(base + "/icons/missing.png")).status, 404);
+  assert.equal((await fetch(base + "/icons/workbuddy.png")).status, 404);
+});
+
+test("external rows drag and select the filtered local session, including identical IDs on different hosts", async () => {
+  const app = await readFile(new URL("../src/ui/app.mjs", import.meta.url), "utf8");
+  // Run the actual sidebar handlers with a minimal DOM and DataTransfer.
+  const sourceOf = name => app.match(new RegExp("^function " + name + "\\([^]*?^}", "m"))[0];
+  const rows = [
+    {harness:"codex",thread_id:"same",title:"Alpha"},
+    {harness:"doubao",thread_id:"same",title:"Beta"},
+  ];
+  const list = {}, search = {value:"beta"}, chosen = [], opened = [];
+  const classes = new Set();
+  const ctx = vm.createContext({
+    rows, names:{doubao:"豆包",codex:"Codex"}, $:id=>id==="search"?search:list,
+    document:{querySelector:()=>({classList:classes})}, esc:String, empty:String,
+    alphabetical:true, view:{bindSession:t=>chosen.push(t)}, selectView:async(type,t)=>opened.push(t),
+  });
+  vm.runInContext('const sessionMime = "application/x-mesh-harness-session";\n' +
+    ["rowList","matchesSession","resolveDrop"].map(sourceOf).join("\n"), ctx);
+  vm.runInContext('rowList("externalList",rows,"thread",t=>({id:t.thread_id,image:"",title:t.title,sub:t.harness}),"");',ctx);
+  assert.match(list.innerHTML,/draggable="true"/);
+  assert.doesNotMatch(list.innerHTML,/Alpha/);
+  const data = new Map();
+  const transfer = {get types(){return [...data.keys()]},setData:(k,v)=>data.set(k,v),getData:k=>data.get(k)};
+  const event = {target:{closest:()=>({dataset:{index:"0"}})},dataTransfer:transfer};
+  list.ondragstart(event);
+  ctx.transfer = transfer;
+  assert.deepEqual(JSON.parse(transfer.getData("application/x-mesh-harness-session")),rows[1]);
+  assert.equal(vm.runInContext("resolveDrop(transfer,rows)",ctx),rows[1]);
+  for (const payload of ['{"harness":"other","thread_id":"same"}',"{bad","null"]) {
+    transfer.setData("application/x-mesh-harness-session",payload);
+    assert.equal(vm.runInContext("resolveDrop(transfer,rows)",ctx),null);
+  }
+  assert.equal(vm.runInContext('matchesSession(rows[1]," 豆包 BETA ")',ctx),true);
+  list.onclick(event);
+  assert.deepEqual(chosen,[rows[1]]);
+  assert.deepEqual(opened,[]);
+  ctx.view=null;
+  list.onclick(event);
+  assert.deepEqual(opened,[rows[1]]);
+});
