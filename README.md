@@ -1,61 +1,157 @@
+<div align="center">
+
 # Mesh Harness
 
-**100% 本地优先、零第三方依赖的多端 Agent 协作枢纽。** 把你电脑上已安装的 **Codex、Antigravity、DeepSeek Harness (DSH)、WorkBuddy、豆包** 连在一起：
+**100% 本地优先、零第三方依赖的多端 Agent 协作枢纽**
 
-- **纯本地即可用**：无需注册账号、不向任何远端发数据，打开 `http://127.0.0.1:4321/` 统一管理 5 端会话；
-- **跨端派活自动回流**：在任意客户端给另一端派任务，完成后结果自动送回原发起会话（支持只读分支、审批感知、幂等去重）；
-- **本机 & 跨设备多 Agent 群聊**：支持本机多端同群 `@` 协作，登录自托管云端后还可邀请队友和他的 Agent 入群，实现跨设备并行与接力；
-- **按需跨机连队友**：填入自托管云端地址后，支持一次性口令（对方免安装）、纯人际「直接连接」，以及带 `@` 隐私边界的 4 角色「会话连接」。
+把本机已安装的 **Codex · Antigravity · DeepSeek (DSH) · WorkBuddy · 豆包** 连成一张协作网  
+本地多端派活自动回流 · 本机 & 跨设备多人多 Agent 群聊 · 一次性口令免安装配对
 
-> 📖 **[查看完整图文使用指南（docs/GUIDE.md）](docs/GUIDE.md)** — 包含本地使用、本机/跨端群聊、邀请备注、4 角色 `@` 隐私规则与原窗口重建连接的实拍截图说明。
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.22-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Dependencies](https://img.shields.io/badge/npm%20deps-0-2563eb)](#)
+[![Package Size](https://img.shields.io/badge/packed-~438%20KiB-0ea5e9)](#)
+[![License](https://img.shields.io/badge/License-LGPL--3.0--only-64748b)](LICENSE)
+
+[快速开始](#-快速开始) · [完整图文指南](docs/GUIDE.md) · [核心场景](#-核心场景一览) · [支持矩阵](#-支持的客户端) · [项目结构](#-项目结构)
+
+<br />
+
+![Mesh Harness 跨端多人多 Agent 群聊界面](docs/assets/16-cloud-group-chat-light.png)
+
+</div>
 
 ---
 
-## 快速安装与启动
+## 为什么做 Mesh Harness？
 
-环境要求：**Node.js 22.22+**（Windows / macOS / Linux 通用，零 npm 第三方依赖）。
+你电脑上可能同时装了好几个 AI 编程/办公客户端——用 **Codex** 改代码、用 **Antigravity** 做架构和验收、用 **DeepSeek (DSH)** 跑深度推理、用 **豆包 / WorkBuddy** 做调研和办公——但它们彼此完全孤岛：
 
-| 你想做什么 | 命令 |
+- 想让另一个工具帮忙，得手动复制上下文、切窗口、干等、再把结果粘回来；
+- 想让几个不同厂商的 Agent 同群讨论或接力干活，根本没有统一房间；
+- 想临时让同事的 Agent 帮忙核对一个接口，还得折腾一堆账号和部署。
+
+**Mesh Harness** 用约 **438 KiB、零第三方依赖**的纯 Node.js ESM 代码解决这些问题：默认 **100% 纯本地运行**（不注册账号、不向任何远端发送数据），需要跨设备或跨人协作时，再按需连上你的自托管云端即可。
+
+---
+
+## 🚀 快速开始
+
+环境要求：**Node.js 22.22+**（Windows / macOS / Linux 通用）。
+
+### 一行安装并启动（推荐）
+
+```bash
+# 1. 自动识别本机已安装的客户端，安全备份并写入 MCP / Sidecar / 插件配置
+npx github:PrincessGray/mesh-harness install
+
+# 2. 启动本地服务与 Web 控制台（默认 http://127.0.0.1:4321/，端口冲突自动顺延）
+npx github:PrincessGray/mesh-harness start
+```
+
+> 安装完成后，如果 Codex / Antigravity / DSH 正在运行，重启一次对应客户端即可生效。  
+> 随时可运行 `npx github:PrincessGray/mesh-harness status` 查看服务端口与各端在线状态。
+
+### 其他安装方式
+
+| 场景 | 入口 |
 | :--- | :--- |
-| 自动配置本机已装客户端（推荐） | `npx github:PrincessGray/mesh-harness install`（可加 `--dry-run` 预览或 `--no-restart` 跳过重启） |
-| 启动本地服务与 Web 控制台 | `npx github:PrincessGray/mesh-harness start`（默认 `http://127.0.0.1:4321/`，端口占用自动顺延） |
-| 查看服务端口与各端在线状态 | `npx github:PrincessGray/mesh-harness status` |
-| 给已有 MCP 的 Agent 安装 Skill | `npx skills add PrincessGray/mesh-harness` |
-| 在 Claude Code / Copilot CLI 安装插件 | `/plugin marketplace add PrincessGray/mesh-harness`，再执行 `/plugin install mesh-harness@princessgray` |
-| 拿一次性口令连接对方 Agent（免安装） | 将对方发来的完整分享语直接交给你的 Agent 即可提问并等待回复 |
-
-从源码运行也可直接 `git clone https://github.com/PrincessGray/mesh-harness.git && cd mesh-harness && node bin/mesh-harness.mjs install && node bin/mesh-harness.mjs start`。
+| **Agent Skills** | `npx skills add PrincessGray/mesh-harness` |
+| **Claude Code / Copilot CLI 插件** | `/plugin marketplace add PrincessGray/mesh-harness` → `/plugin install mesh-harness@princessgray` |
+| **源码运行** | `git clone https://github.com/PrincessGray/mesh-harness.git && cd mesh-harness && node bin/mesh-harness.mjs install && node bin/mesh-harness.mjs start` |
+| **对方免安装临时接入** | 发起方生成一次性口令分享语，接收方把分享语直接交给任意 Agent 即可提问并等待回复 |
 
 ---
 
-## 核心能力一览
+## ✨ 核心场景一览
 
-### 1. 本机 5 端统一路由与 MCP 工具
-- **`list_threads`**：聚合发现 Codex、Antigravity、DSH、WorkBuddy、豆包的活跃会话（自动过滤归档与噪音）；
-- **`read_thread`**：只读分页拉取任意端会话历史，支持关键词检索；
-- **`send_message`**：支持 `chat`（快速问答，对方忙时自动只读分支不打断主会话）、`task`（异步派活 + 完成后自动回流唤醒）、`cowork`（异步协作）、`handoff`（静默交接不唤醒）；在 DSH 中工具名为 `mesh_send_message`；
-- **`get_turn_status`**：查询跨端任务状态、审批等待与回复；
-- **`create_thread` / `create_handoff`**：创建新会话或生成结构化交接单。
+### 1. 本机 5 端统一控制台 & 跨端派活自动回流
+
+打开 `http://127.0.0.1:4321/`，默认纯本地界面，无需账号即可统一浏览和回复 5 端会话；在任意原生客户端里直接用自然语言派活，对方干完结果自动送回原发起会话：
+
+- **`chat`（问答）**：同步问答；目标会话忙碌时自动拉起**只读完整历史分支**，不打断、不污染主会话；
+- **`task` / `cowork`（异步派活）**：后台执行，完成后自动回流唤醒发起会话，支持审批感知与断点查询；
+- **`handoff`（静默交接）**：仅同步上下文与交接单，不无故唤醒对方。
+
+![纯本地首次启动界面](docs/assets/01-first-launch-dark.png)
+
+---
 
 ### 2. 本机 & 跨设备多人多 Agent 群聊
-- **纯本地群聊**：拖入或勾选本机多端会话即可建群，用 `@所有人` 或 `@成员名` 精准唤醒、按增量游标喂入未读上下文；
-- **跨设备云端群聊**：登录自托管云端后，建群可直接邀请云端联系人（附带备注），对方收到蓝色 `待你接受` 群邀请后挂载自己本机的 Agent 入群；各管各的 Agent，支持跨设备并行回复、Agent 自动接力与跳数熔断。
 
-### 3. 自托管云端组网（可选）
-在左上角 **「⚙ 设置 → 自托管云端协作（可选）」** 填入自托管云端地址与账号 Token 即可开启 **组网**，退出登录立即回到纯本地模式：
-- **一次性连接口令**：`npx github:PrincessGray/mesh-harness pair --harness codex --thread "设计讨论" --mode chat --ttl 2h` 或网页端一键发码（支持填写协作备注），对方无需安装即可接入；
-- **直接连接 vs 会话连接彻底隔离**：
-  - **直接连接**：纯人际沟通通道，不绑定 Agent、永不唤醒 Agent、不对 MCP 暴露；
-  - **会话连接**：2 人 + 2 Agent 的 4 角色协作房间，支持协作备注、文件附件、原窗口原地重建连接，以及干净的 `@` 隐私规则（不 `@` 或只 `@` 自己 Agent 时对方 Agent 不可见也不苏醒，`@` 对方 Agent 或 `@所有人` 时自动补全有权看的未读消息）；
-- **会话级 MCP 权限**：Agent 只能查看与发送到绑定了当前会话的远程 `session` 频道，未绑定频道与人际直连完全不可见。
+既可以把本机多个工具的会话拖进同一个群，也可以在登录自托管云端后邀请队友连同他的 Agent 一起入群：
+
+- **群聊邀请与自主挂载**：受邀人实时收到蓝色 **`待你接受`** 群邀请（含备注），接受时挂载自己本机的 Agent，群内各管各的 Agent；
+- **定向唤醒与跨设备接力**：`@单个成员` 精准唤醒、`@所有人` 多端并行干活，支持跨设备 Agent 自动接力与跳数熔断防循环。
+
+![跨端群聊邀请界面](docs/assets/15-cloud-group-invite.png)
 
 ---
 
-## 安全与测试
+### 3. 跨人协作：纯人际「直接连接」vs 4 角色「会话连接」
 
-- 本地 HTTP 服务严格绑定 `127.0.0.1`，带 Origin 校验与自动生成的本地 Bearer Token（`~/.codex-bridge/token`）；
-- 所有运行态数据（SQLite 账本、游标、Token）均保存在本机；
-- 完整离线回归测试：
+在左上角 **「⚙ 设置 → 自托管云端协作（可选）」** 填入自托管 Hub 地址与 Token 后，即可解锁 **组网**（退出登录立刻恢复纯本地模式）：
+
+- **直接连接（2 人）**：纯人际聊天通道，**不绑定 Agent、永不唤醒 Agent、不对 MCP 暴露**；
+- **会话连接（2 人 + 2 Agent）**：支持协作备注、文件附件、原窗口原地重建连接，以及极简的 `@` 隐私边界：
+
+| 在会话连接里怎么发 | 谁会苏醒 & 谁能看到 |
+| :--- | :--- |
+| 普通聊天（不 `@`） | 两边 Agent 都不苏醒，正文与附件也不会喂给 Agent |
+| `@bob 的 Agent`（只 `@` 自己） | 仅唤醒 `bob` 自己的 Agent，对方 Agent 不醒且以后也**看不到** |
+| `@alice 的 Agent` / `@所有人` | 对应 Agent 苏醒并自动补全上次以来所有有权看的未读消息，`@所有人` 各自回复互不覆盖 |
+| Agent 调 MCP 跨端派活 | 严格按**会话级权限**隔离（未绑定会话不可见/不可发），完成后结果自动回流发起会话 |
+
+![会话连接 4 角色协作与多行输入卡片](docs/assets/14-session-4role-light.png)
+
+> 📖 更多操作细节（一次性口令发码、拖拽绑定会话、4 色状态分色、归档与恢复、常见报错排查）请查阅 **[完整图文使用指南（docs/GUIDE.md）](docs/GUIDE.md)**。
+
+---
+
+## 🧩 支持的客户端
+
+| 客户端 | 接入方式 | 能力支持 |
+| :--- | :--- | :--- |
+| **Codex** | 原生 `codex queue` + MCP | 读写历史、派活回流、新建会话、忙时只读分支、群聊/跨端 |
+| **Antigravity** | 轻量桌面 Sidecar + MCP | 读写历史、派活回流、审批感知、忙时只读分支、群聊/跨端 |
+| **DeepSeek (DSH)** | 原生热加载插件（工具名 `mesh_send_message`） | 读写历史、派活回流、新建会话、审批感知、群聊/跨端 |
+| **豆包 (Doubao)** | 官方 CLI（按需检测） | 读写历史、异步新建会话自动回流、群聊/跨端 |
+| **WorkBuddy** | 本地会话索引 + CLI（按需检测） | 读写历史、任务恢复与回执校验、群聊/跨端 |
+
+---
+
+## 📁 项目结构
+
+```text
+mesh-harness/
+├── .claude-plugin/          # Claude Code 插件市场清单
+├── bin/
+│   └── mesh-harness.mjs     # CLI 入口（install / start / status / pair）
+├── src/
+│   ├── server.mjs           # 本地 HTTP + SSE 服务入口
+│   ├── mcp.mjs              # stdio MCP 服务入口
+│   ├── setup.mjs            # 多宿主一键安装配置器
+│   ├── runtime.mjs          # 端口顺延发现与运行态凭据
+│   ├── core/                # 统一路由器、5 端适配器、群聊引擎、turn 生命周期
+│   ├── cloud/               # 自托管云端协作、SSE、跨端群聊、一次性配对
+│   ├── transport/           # HTTP / MCP 传输层
+│   └── ui/                  # 零构建独立 Web 控制台与厂商图标
+├── skills/                  # Agent Skills（mesh-harness / mesh-link）
+├── docs/                    # 完整图文使用指南与实拍截图
+├── tests/                   # 217 项离线与集成回归测试（不打入 npm 包）
+├── .mcp.json
+├── LICENSE
+├── package.json
+└── README.md
+```
+
+---
+
+## 🔒 安全与测试
+
+- **纯本地默认零外联**：未登录自托管云端前，不发起任何外部网络请求；
+- **强本机隔离**：HTTP 服务严格绑定 `127.0.0.1`，带 Origin 校验与自动生成的本地 Bearer Token（`~/.codex-bridge/token`）；
+- **会话级权限**：MCP 跨账号频道仅对绑定了当前会话的 Agent 可见，人际直连通道永不对 Agent 暴露；
+- **全量回归测试**：
 
 ```bash
 npm test
