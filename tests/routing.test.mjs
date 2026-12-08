@@ -451,6 +451,34 @@ test("wait implies a live handoff unless silence was explicit; invalid requests 
   assert.equal(f.wires.length,1);
 });
 
+test("local cowork notices follow each target's dispatches across retries and restarts", async t => {
+  const f = await setup(t);
+  let hub = f.hub();
+  const args = {harness:"codex", thread:c, source_harness:"antigravity", source_thread:a, mode:"cowork"};
+  const numbered = n => ({...args, idempotencyKey:"cadence-" + n, message:"本地协作 " + n});
+  const notices = [];
+  let first;
+  for (let n = 1; n <= 21; n++) {
+    if (n === 5) {
+      await hub.sendMessage({...args, mode:"task", message:"其他任务"});
+      await hub.sendMessage({...args, wake:false, message:"静默"});
+      hub.close();
+      hub = f.hub();
+      assert.equal((await hub.sendMessage(numbered(1))).turn_id, first.turn_id);
+      await assert.rejects(hub.sendMessage({...numbered(1), message:"不同的内容"}), /幂等/);
+      const other = await hub.sendMessage({harness:"antigravity", thread:a, source_harness:"codex",
+        source_thread:c, mode:"cowork", message:"另一个目标的首条"});
+      assert.match(other.message, /\[cowork 协作模式\]/);
+    }
+    const turn = await hub.sendMessage(numbered(n));
+    if (n === 1) first = turn;
+    const wire = f.wires.at(-1).message;
+    assert.ok(wire.endsWith(numbered(n).message));
+    if (wire.includes("[cowork 协作模式]")) notices.push(n);
+  }
+  assert.deepEqual(notices, [1,11,21]);
+});
+
 test("async return policy is persisted before completion, including explicit handoff opt-in", async t => {
   const f = await setup(t), h=f.hub(), worker=f.worker();
   const req={harness:"codex",thread:c,source_harness:"antigravity",source_thread:a,wait:false};
@@ -462,7 +490,7 @@ test("async return policy is persisted before completion, including explicit han
     const sent=await h.sendMessage({...req,mode,...settings,idempotencyKey,message:idempotencyKey});
     assert.equal(h.findInboundTurn("codex",idempotencyKey).turn_id,sent.turn_id);
     assert.equal(sent.return_status==="blocked",!expectReturn);
-    if (mode === "cowork") assert.match(f.wires.at(-1).message,/cowork 协作模式.*显式调用 send_message/);
+    if (mode === "cowork") assert.equal(f.wires.at(-1).message.includes("[cowork 协作模式]"), !expectReturn);
     await completeCodexDelivery(f,f.wires.at(-1).message,"done");
     const observer=f.hub(); await observer.pumpReturns();
     const done=observer.getTurnStatus({turnId:sent.turn_id});

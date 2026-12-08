@@ -1,3 +1,5 @@
+import {coworkNoticeDue} from "../core/cowork-notices.mjs";
+import {withCloudDb} from "./config.mjs";
 import {createGroupReceiver} from "./groups.mjs";
 import {addressesLocalAgent, channelCursor, packChannelHistory} from "./session-room.mjs";
 import { COWORK_NOTICE, deliveryPolicy } from "../core/mesh-modes.mjs";
@@ -194,17 +196,23 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
           ? await bridge.findInboundTurn?.(harness,idempotencyKey) : null;
         if (turn && turn.thread_id !== thread) throw Error("频道绑定已变更，原投递不会重复唤醒");
         if (!turn) {
+          const notice = cowork && wake ? COWORK_NOTICE + " 发回此频道。频道：" + msg.channel_id + "，模式：cowork。\n\n" : "";
           let prompt;
           if (cursor) {
-            prompt = await packChannelHistory({message:msg,account,binding,target,since:Math.min(since,msg.seq-1),request,cursor,
+            prompt = await packChannelHistory({message:msg,account,binding,since:Math.min(since,msg.seq-1),request,cursor,
+              reservedBytes:Buffer.byteLength(notice),
               filesFor:row => receiveFiles(row,request,inboxDir,digest(JSON.stringify([config.url,account,row.channel_id,row.msg_id])),signal)});
           } else {
             const files = await receiveFiles(msg,request,inboxDir,key,signal);
             prompt = (msg.body || "") + formatAttachmentsBlock(files);
           }
-          if (cowork && wake) prompt = COWORK_NOTICE + " 发回此频道。频道：" + msg.channel_id + "，模式：cowork。\n\n" + prompt;
           if (!human && msg.state !== "files_ready") await receipt("files_ready");
           signal.throwIfAborted();
+          if (cowork && wake && withCloudDb(db => coworkNoticeDue(
+            db, [config.url, account, msg.channel_id, harness, thread], msg.msg_id
+          ))) {
+            prompt = notice + prompt;
+          }
           turn = await bridge.sendMessage({
             harness, thread, mode, wake, message:prompt,
             external_source: `@${msg.sender_id} (${msg.channel_id})`, idempotencyKey, wait:false,

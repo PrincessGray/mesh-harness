@@ -380,9 +380,11 @@ test("incremental UTF-8 context stays under 16 KiB; successful delivery checkpoi
   await eventually(() => groups.messages(id).length === 3);
   assert.match(calls[0], /<roster/);
   assert.match(calls[0], /&lt;历史&gt; &amp;/);
+  groups.patch(id, {title:"改名后",members:[...groups.detail(id).members].reverse()});
   groups.post(id, { body: "@a 第二轮" });
   await eventually(() => groups.messages(id).length === 5);
-  assert.doesNotMatch(calls[1], /<roster|首轮|已核对/);
+  assert.doesNotMatch(calls[1], /<roster|在群内回复|首轮|已核对/);
+  assert.match(calls[1], /title="改名后"/);
   assert.match(calls[1], /第二轮/);
   groups.updateMember(id, "m0", { note: "把关中文与字节边界" });
   groups.post(id, { body: "待省略的旧消息" });
@@ -393,6 +395,9 @@ test("incremental UTF-8 context stays under 16 KiB; successful delivery checkpoi
   assert.match(calls[2], /<omitted count="1"/);
   assert.match(calls[2], /本条已截短/);
   assert.ok(calls[2].endsWith("</mesh_group>"));
+  groups.post(id, { body: "@a 继续" });
+  await eventually(() => calls.length === 4);
+  assert.doesNotMatch(calls[3], /<roster|把关中文/);
 });
 
 test("one native endpoint across rooms runs once at a time; repeated human wakes coalesce and are visible", async (t) => {

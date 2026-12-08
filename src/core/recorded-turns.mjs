@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { coworkNoticeDue } from "./cowork-notices.mjs";
 
 // Shared by all transports. These rows never enter a native runner's work queue.
 export function createRecordedTurns(options) {
@@ -57,5 +58,8 @@ export function createRecordedTurns(options) {
     return open()?.prepare(`SELECT DISTINCT json_extract(data, '$.route.from') AS endpoint FROM recorded
       UNION SELECT DISTINCT json_extract(data, '$.route.to') FROM recorded`).all().map(row => JSON.parse(row.endpoint)) ?? [];
   }
-  return { record, get, recent, related, close() { db?.close(); db = null; } };
+  function localCoworkNotice(target, deliveryKey) {
+    return coworkNoticeDue(open(true), [target.harness, target.thread], deliveryKey);
+  }
+  return { record, get, recent, related, localCoworkNotice, close() { db?.close(); db = null; } };
 }

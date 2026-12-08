@@ -102,10 +102,8 @@ test("four-role rooms address exact members, preserve unread history across rest
   await until(()=>rows.some(r=>r.response_to===fourth.msg_id));
   assert.equal(calls.bob.length,0);assert.equal(calls.alice.length,1);
   const first=calls.alice[0].args.message;
-  assert.doesNotMatch(first,/第一句|第二句|第三句|data\.md|<omitted/);
-  assert.match(first,/第四句/);assert.match(first,/visible\.md/);
-  assert.equal((first.match(/<member /g)||[]).length,4);
-  for(const name of ["alice","alice 的 Agent","bob","bob 的 Agent"]) assert.ok(first.includes('name="'+name+'"'));
+  assert.match(first,/^\[ch_test · bob\]\n第四句 @alice的Agent 帮忙核对\n\n附带文件：\n- visible\.md /);
+  assert.doesNotMatch(first,/第一句|第二句|第三句|data\.md|已省略|<mesh_group|<roster|<member|在群内回复/);
   const cursor=channelCursor(url,"alice","ch_test",target("alice"));
   assert.equal(cursor.read(),fourth.seq);
   assert.equal(channelCursor(url,"alice","ch_test",target("bob")).read(),0);
@@ -116,7 +114,9 @@ test("four-role rooms address exact members, preserve unread history across rest
   await until(()=>rows.some(r=>r.response_to===fifth.msg_id));
   assert.equal(calls.alice.length,2);assert.equal(calls.bob.length,0);
   const second=calls.alice[1].args.message;
-  assert.equal((second.match(/<msg /g)||[]).length,2);
+  assert.deepEqual(second.split("\n"), [
+    "[#5 alice 的 Agent] 回复来自 alice-1 @所有人", "[#6 alice] 第五句 @alice 的 Agent 继续"
+  ]);
   assert.match(second,/回复来自 alice-1/);assert.doesNotMatch(second,/第四句|第三句/);
   assert.match(second,/第五句/);
   assert.deepEqual(historyReads.filter(x=>x.account==="alice").map(x=>x.since),[0,fourth.seq]);
@@ -177,7 +177,7 @@ test("four-role rooms address exact members, preserve unread history across rest
       const me=msg.sender_id==="bob"?"alice":"bob";
       const delivered=calls[me].filter(call=>call.origin?.msg_id===msg.msg_id);
       assert.equal(delivered.length,1);
-      assert.match(delivered[0].args.message,/^\[cowork 协作模式\].*send_message.*ch_test/);
+      assert.equal(/^\[cowork 协作模式\].*send_message.*ch_test/.test(delivered[0].args.message), msg === first || msg === second);
       assert.ok(delivered[0].args.message.includes(msg.body));
       assert.ok(delivered[0].args.message.includes(msg.sender_id+".md"));
     }
@@ -187,6 +187,23 @@ test("four-role rooms address exact members, preserve unread history across rest
     clients.get("bob").close();connect("bob");
     await until(()=>first.state==="agent_done");
     assert.equal(first.reply,"");assert.equal(calls.bob.length,before.bob+2);
+
+    // Each direction already received two cowork messages. A task and a replay do not advance the cadence.
+    const task = append("alice","非协作任务",{sender_type:"agent",source_thread:target("alice"),mode:"task"});
+    // Bob's fixture stays queued for cowork, but answers regular tasks synchronously.
+    await until(()=>task.state==="agent_done");
+    const reminded = [];
+    for (let n=3; n<=21; n++) {
+      const msg = send("alice",n === 11 ? "带提醒的大消息 " + "鲸🐋".repeat(4000) : "协作 " + n);
+      await until(()=>msg.state==="agent_done");
+      const [call] = calls.bob.filter(x=>x.origin?.msg_id===msg.msg_id);
+      if (n === 11) assert.match(call.args.message,/带提醒的大消息 [\s\S]+本条已截短[\s\S]+alice\.md/);
+      else assert.ok(call.args.message.includes(msg.body));
+      assert.doesNotMatch(call.args.message, /<mesh_group|<roster|在群内回复/);
+      assert.ok(Buffer.byteLength(call.args.message)<=16384);
+      if (call.args.message.startsWith("[cowork 协作模式]")) reminded.push(n);
+    }
+    assert.deepEqual(reminded,[11,21]);
   });
   assert.deepEqual(errors,[]);
 });
@@ -198,9 +215,29 @@ test("room context paginates to the trigger and uses the shared 16 KiB omission 
     request:async p=>{const q=new URL(p,"http://localhost").searchParams;const n=Number(q.get("since"));pages.push(n);return {messages:rows.slice(n,n+Number(q.get("limit")))};}});
   assert.ok(pages.length>=6);
   assert.ok(Buffer.byteLength(text)<=16*1024);
-  assert.match(text,/<omitted count="[1-9]\d*"\/>/);
-  assert.match(text,/<msg seq="600"/);
-  assert.doesNotMatch(text,/<msg seq="601"/);
+  const sequences = [...text.matchAll(/^\[#(\d+) bob\]/gm)].map(m=>Number(m[1]));
+  const omitted = Number(text.match(/^\[已省略 (\d+) 条较早消息\]/)[1]);
+  assert.equal(omitted+sequences.length,599);
+  assert.deepEqual(sequences,Array.from({length:sequences.length},(_,i)=>omitted+i+2));
+  assert.equal(sequences.at(-1),600);
+  assert.doesNotMatch(text,/<mesh_group|<roster|<msg|在群内回复/);
+});
+
+test("single visible channel message keeps the original body and the UTF-8 byte boundary", async () => {
+  const message={channel_id:"ch_example",msg_id:"send1",seq:1,sender_type:"agent",sender_id:"bob"};
+  const prefix="[ch_example · bob 的 Agent]\n";
+  async function pack(body) {
+    const row={...message,body};
+    return packChannelHistory({message:row,account:"alice",binding:{peer_account_id:"bob"},since:0,
+      request:async()=>({messages:[row]}),filesFor:async()=>[]});
+  }
+  const body="请保留 a < b && c > d\n\n  保留缩进";
+  assert.equal(await pack(body),prefix+body);
+  const exact="x".repeat(16384-Buffer.byteLength(prefix));
+  assert.equal(await pack(exact),prefix+exact);
+  const large=await pack("🐋".repeat(6000));
+  assert.ok(Buffer.byteLength(large)<=16384);
+  assert.equal(large,prefix+"🐋".repeat(Math.floor((16384-Buffer.byteLength(prefix+"… [本条已截短]"))/4))+"… [本条已截短]");
 });
 
 test("channel chips and prose highlights use the same two agent names and human-only broadcast",()=>{
@@ -241,8 +278,8 @@ test("delayed replies inherit the original audience across pages, before attachm
         return {messages:rows.slice(start,start+Number(q.get("limit")))};},
       filesFor:async row=>{loaded.push(row.seq);return [];}});
     assert.deepEqual(loaded.sort((a,b)=>a-b),allowed);
-    assert.deepEqual([...prompt.matchAll(/<msg seq="(\d+)"/g)].map(m=>Number(m[1])),allowed);
-    assert.doesNotMatch(prompt,/人类讨论|找不到原文|私下核对|<omitted/);
+    assert.deepEqual([...prompt.matchAll(/^\[#(\d+) /gm)].map(m=>Number(m[1])),allowed);
+    assert.doesNotMatch(prompt,/人类讨论|找不到原文|私下核对|已省略|<mesh_group|<roster/);
     assert.match(prompt,/MCP 已完成/);
   }
 });

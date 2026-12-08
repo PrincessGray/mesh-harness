@@ -1,16 +1,11 @@
-import {packContext} from "../core/group-context.mjs";
 import {parseMentions} from "../core/group-mentions.mjs";
 import {formatAttachmentsBlock} from "./attachments.mjs";
 import {withCloudDb} from "./config.mjs";
 
-function member(owner, agent, harness = "") {
-  const name = agent ? owner + " 的 Agent" : owner;
-  return {member_id:name, handle:name, display_name:name, owner_user_id:owner, status:"active", harness, note:agent ? "Agent" : "人类"};
-}
+const contextBudget = 16 * 1024;
 
 export function addressesLocalAgent(message, account) {
-  const agent = member(account, true);
-  agent.handle = account + "的Agent";
+  const agent = {member_id:account, handle:account+"的Agent", display_name:account+" 的 Agent", status:"active"};
   return parseMentions(message.body || "", [agent], "human").targets.length > 0;
 }
 
@@ -112,12 +107,25 @@ function channelAudience(account, peer, since, fetchPage, cursor) {
   };
 }
 
-export async function packChannelHistory({message, account, binding, target, since, request, filesFor, cursor}) {
+const omission = n => n ? `[已省略 ${n} 条较早消息]\n` : "";
+const truncated = "… [本条已截短]";
+
+function clipBody(text, byteLimit) {
+  let remaining = byteLimit - Buffer.byteLength(truncated);
+  if (remaining < 0) throw Error("频道消息头超过上下文预算");
+  let excerpt = "";
+  for (const point of text) {
+    remaining -= Buffer.byteLength(point);
+    if (remaining < 0) break;
+    excerpt += point;
+  }
+  return excerpt + truncated;
+}
+
+export async function packChannelHistory({message, account, binding, since, request, filesFor, cursor, reservedBytes = 0}) {
   const peer = binding.peer_account_id;
   if (!peer || !Number.isSafeInteger(message.seq)) throw Error("频道消息缺少成员或序号");
-  const self = member(account,true,target.harness);
-  const room = {title:account+" ⇄ "+peer, roster_version:1,
-    members:[member(account,false), self, member(peer,false), member(peer,true,binding.threads?.[0]?.harness)]};
+  const budget = contextBudget - reservedBytes;
   const path = "/v1/channels/"+encodeURIComponent(message.channel_id)+"/messages";
   async function fetchPage(after, limit) {
     const page = await request(path+"?since="+after+"&limit="+limit);
@@ -130,7 +138,7 @@ export async function packChannelHistory({message, account, binding, target, sin
   const tail = [];
   let count = 0, position = since;
   // Keep only rows that might fit the packer. Count older rows for its omission notice.
-  const minimumSize = row => 32 + Buffer.byteLength(row.body || "") + Buffer.byteLength(row.reply || "");
+  const minimumSize = row => 1 + Buffer.byteLength(row.body || "") + Buffer.byteLength(row.reply || "");
   let retainedBytes = 0;
   while (position < message.seq) {
     const before = position;
@@ -147,24 +155,37 @@ export async function packChannelHistory({message, account, binding, target, sin
       count++;
       retainedBytes += minimumSize(row);
       tail.push(row);
-      while (tail.length > 1 && retainedBytes - minimumSize(tail[0]) >= 16 * 1024) {
+      while (tail.length > 1 && retainedBytes - minimumSize(tail[0]) >= budget) {
         retainedBytes -= minimumSize(tail.shift());
       }
     }
     if (position === before) throw Error("频道未读记录不完整");
   }
-  const rows = [];
-  let bytes = 0;
+  const newestFirst = [];
+  let used = 0;
   for (const row of tail.reverse()) {
-    const failed = row.response_to && row.state === "failed";
+    const sender = row.response_to && row.state === "failed" ? "系统"
+      : row.sender_type === "agent" ? row.sender_id + " 的 Agent" : row.sender_id;
+    const header = count === 1 ? `[${message.channel_id} · ${sender}]\n` : `[#${row.seq} ${sender}] `;
+    const separator = newestFirst.length ? 1 : 0;
+    const omitted = count - newestFirst.length - 1;
+    const roomLeft = budget - used - separator - Buffer.byteLength(header + omission(omitted));
+    const body = row.body || "";
+    if (newestFirst.length && Buffer.byteLength(body) > roomLeft) break;
     const owner = row.sender_id === account ? peer : account;
-    const files = await filesFor(row);
-    const content = (row.body || "") + formatAttachmentsBlock(files) +
-      (row.reply ? "\n"+(row.state === "failed" ? "投递失败" : owner + " 的 Agent 回复")+"："+row.reply : "");
-    rows.push({seq:row.seq, sender_type:failed ? "system" : row.sender_type === "agent" ? "agent" : "human",
-      sender_name:failed ? "系统" : member(row.sender_id,row.sender_type === "agent").display_name, content});
-    bytes += Buffer.byteLength(content) + 32;
-    if (bytes >= 16*1024) break;
+    const reply = row.reply ? "\n" + (row.state === "failed" ? "投递失败" : owner + " 的 Agent 回复") + "：" + row.reply : "";
+    const suffix = formatAttachmentsBlock(await filesFor(row)) + reply;
+    let content = body + suffix;
+    if (Buffer.byteLength(content) > roomLeft) {
+      if (newestFirst.length) break;
+      // Keep the current attachment paths when an oversized body has to be clipped.
+      const bodyLimit = roomLeft - Buffer.byteLength(suffix);
+      content = bodyLimit >= Buffer.byteLength(truncated)
+        ? clipBody(body, bodyLimit) + suffix : clipBody(content, roomLeft);
+    }
+    const block = header + content;
+    newestFirst.push(block);
+    used += separator + Buffer.byteLength(block);
   }
-  return packContext(room,self,{},rows,count);
+  return omission(count - newestFirst.length) + newestFirst.reverse().join("\n");
 }

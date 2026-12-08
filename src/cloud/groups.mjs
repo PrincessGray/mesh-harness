@@ -1,28 +1,39 @@
 import {createHash} from "node:crypto";
 import {withCloudDb} from "./config.mjs";
 import {parseMentions} from "../core/group-mentions.mjs";
-import {packContext,validateRosterBudget} from "../core/group-context.mjs";
+import {needsRoster,packContext,rosterSignature,validateRosterBudget} from "../core/group-context.mjs";
 import {awaitChatReply} from "../core/local-chat.mjs";
 
 function checkpoint(key) {
   return withCloudDb(db=>{
     db.exec(`CREATE TABLE IF NOT EXISTS group_agent_cursors (
       hub_url TEXT, account_id TEXT, room_id TEXT, member_id TEXT, last_seq INTEGER DEFAULT 0,
-      scanned_seq INTEGER DEFAULT 0,last_roster_version INTEGER DEFAULT 0,
+      scanned_seq INTEGER DEFAULT 0,last_roster_version INTEGER DEFAULT 0,last_roster_signature TEXT,
       PRIMARY KEY(hub_url,account_id,room_id,member_id))`);
+    if (!db.prepare("PRAGMA table_info(group_agent_cursors)").all().some(col=>col.name==="last_roster_signature")) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (!db.prepare("PRAGMA table_info(group_agent_cursors)").all().some(col=>col.name==="last_roster_signature"))
+          db.exec("ALTER TABLE group_agent_cursors ADD COLUMN last_roster_signature TEXT");
+        db.exec("COMMIT");
+      } catch (error) { db.exec("ROLLBACK"); throw error; }
+    }
     return db.prepare("SELECT * FROM group_agent_cursors WHERE hub_url=? AND account_id=? AND room_id=? AND member_id=?").get(...key)
       ?? {last_seq:0,scanned_seq:0,last_roster_version:0};
   });
 }
 function save(key, cursor) {
-  withCloudDb(db=>db.prepare(`INSERT INTO group_agent_cursors VALUES (?,?,?,?,?,?,?)
-    ON CONFLICT(hub_url,account_id,room_id,member_id) DO UPDATE SET
+  withCloudDb(db=>db.prepare(`INSERT INTO group_agent_cursors
+    (hub_url,account_id,room_id,member_id,last_seq,scanned_seq,last_roster_version,last_roster_signature)
+    VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(hub_url,account_id,room_id,member_id) DO UPDATE SET
     last_seq=max(last_seq,excluded.last_seq),scanned_seq=max(scanned_seq,excluded.scanned_seq),
-    last_roster_version=max(last_roster_version,excluded.last_roster_version)`).run(...key,cursor.last_seq,cursor.scanned_seq,cursor.last_roster_version));
+    last_roster_version=CASE WHEN excluded.last_seq>last_seq THEN excluded.last_roster_version ELSE last_roster_version END,
+    last_roster_signature=CASE WHEN excluded.last_seq>last_seq THEN excluded.last_roster_signature ELSE last_roster_signature END`)
+    .run(...key,cursor.last_seq,cursor.scanned_seq,cursor.last_roster_version,cursor.last_roster_signature ?? null));
 }
 
 // Read backwards until the tail fills the shared packer's byte budget.
-async function context(room,member,cursor,through,page) {
+async function context(room,member,cursor,through,page,includeRoster) {
   const rows=[];
   let end=through, bytes=0;
   while(end>cursor.last_seq && bytes<16384) {
@@ -36,14 +47,14 @@ async function context(room,member,cursor,through,page) {
     }
     end=after;
   }
-  if(cursor.last_roster_version!==room.roster_version) {
+  if(includeRoster) {
     try { validateRosterBudget(room); }
     catch {
       // Preserve addressable handles. Long notes and duplicate display labels give way to unread messages.
       room={...room,members:room.members.map(m=>({...m,note:"",display_name:""}))};
     }
   }
-  return packContext(room,member,cursor,rows,through-cursor.last_seq);
+  return packContext(room,member,includeRoster,rows,through-cursor.last_seq);
 }
 
 async function targetsMember(room,member,row,page) {
@@ -78,7 +89,8 @@ export function createGroupReceiver({url,request,bridge,signal,onLog}) {
       await post({sender_type:"system",reason:"hop_limit"});
       return false;
     }
-    const message=await context(latest,current,cursor,row.seq,page);
+    const signature=rosterSignature(latest);
+    const message=await context(latest,current,cursor,row.seq,page,needsRoster(latest,cursor,signature));
     const idempotencyKey="cloud-group:"+createHash("sha256").update(JSON.stringify([url,room.room_id,member.member_id,row.seq])).digest("hex");
     let reply;
     try {
@@ -90,7 +102,8 @@ export function createGroupReceiver({url,request,bridge,signal,onLog}) {
       return false;
     }
     await post({sender_type:"agent",content:reply,hop_count:row.hop_count+1});
-    cursor.last_roster_version=latest.roster_version;
+    cursor.last_roster_version=latest.roster_version ?? 0;
+    cursor.last_roster_signature=signature;
     return true;
   }
   async function drain(room,member,account) {

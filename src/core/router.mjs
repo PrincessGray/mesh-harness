@@ -208,10 +208,18 @@ export function createAgentHub(options = {}) {
       return receipt;
     }
     if (request.mode === "cowork" && !route.channel_origin && typeof request.message === "string" && request.message.trim()) {
-      const instruction = request.wake_on_return || request.wait
-        ? "[cowork 协作模式] 本轮已显式请求结果。继续与发起会话协作时，请显式调用 send_message"
-        : COWORK_NOTICE;
-      request = {...request, message:instruction + "，使用 cowork 模式发回原会话。\n\n" + request.message};
+      const key = request.idempotencyKey;
+      if (key != null && (typeof key !== "string" || !key.trim())) throw Error("无效幂等键");
+      const prior = key && adapters[route.to.harness].getTurnStatus({idempotencyKey:key});
+      // Turns created before the cadence change always carried the notice.
+      const due = prior?.turn_id ? (prior.route?.cowork_notice ?? true) : recorded.localCoworkNotice(route.to, key);
+      route = {...route, cowork_notice:due};
+      if (due) {
+        const instruction = request.wake_on_return || request.wait
+          ? "[cowork 协作模式] 本轮已显式请求结果。继续与发起会话协作时，请显式调用 send_message"
+          : COWORK_NOTICE;
+        request = {...request, message:instruction + "，使用 cowork 模式发回原会话。\n\n" + request.message};
+      }
     }
     const source=returnResult?{harness:route.from.harness,thread:route.from.thread}:null;
     const suppressReturn = !returnResult || request.wait === true || request.wake_on_return === false;

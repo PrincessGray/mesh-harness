@@ -39,9 +39,13 @@ test("distributed wakes are owner-scoped, single-flight, replayable and incremen
   append("@所有人","agent","alice",1);append("@bob","agent","bob",1);append("@bob","agent","alice",2);
   await sync();await wait(()=>posts.some(m=>m.reason==="hop_limit"));
   assert.equal(calls.length,2);
+  room.title="仅群设置变更";room.roster_version++;room.members=[...members].reverse();
   append("@所有人");await sync();await wait(()=>calls.length===3);await wait(()=>posts.length===4);
   await sync();await delay(40);assert.equal(calls.length,3);assert.deepEqual(logs,[]);
-  room.roster_version++;
+  assert.match(calls[2].message,/仅群设置变更/);
+  assert.doesNotMatch(calls[2].message,/<roster|在群内回复/);
+  // A change in membership must reach the Agent even when the Hub version did not change.
+  room.members=members;
   for(let i=0;i<10;i++)members.push({...members[0],member_id:"large-"+i,handle:"extra"+i,
     display_name:"extra"+i,note:"备".repeat(500)});
   append("@bob "+ "核".repeat(7000));
@@ -49,4 +53,7 @@ test("distributed wakes are owner-scoped, single-flight, replayable and incremen
   assert.match(calls[3].message,/<roster/);assert.match(calls[3].message,/@extra9/);
   assert.match(calls[3].message,/本条已截短/);
   assert.ok(Buffer.byteLength(calls[3].message)<=16384);
+  await delay(20);receiver=make();
+  append("@bob 花名册已收到");await sync();await wait(()=>posts.length===6);
+  assert.doesNotMatch(calls[4].message,/<roster|在群内回复/);
 });

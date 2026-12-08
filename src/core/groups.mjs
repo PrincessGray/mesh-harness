@@ -3,7 +3,7 @@ import path from "node:path";
 import { normalizeHarness } from "./router.mjs";
 import { openChatDb, requiredText, awaitChatReply } from "./local-chat.mjs";
 import { parseMentions, reservedAliases } from "./group-mentions.mjs";
-import { packContext, validateRosterBudget } from "./group-context.mjs";
+import { needsRoster, packContext, rosterSignature, validateRosterBudget } from "./group-context.mjs";
 
 function limit(n, min, max, label) {
   if (!Number.isInteger(n) || n < min || n > max)
@@ -146,6 +146,7 @@ export function createGroups({
     unmentioned_policy: "TEXT NOT NULL DEFAULT 'none'",
     relay_paused: "INTEGER NOT NULL DEFAULT 0",
   });
+  migrate("group_delivery", { last_roster_signature: "TEXT" });
   migrate("messages", { sender_user_id: "TEXT", owner_user_id: "TEXT" });
   function unpack(row) {
     if (!row) throw Object.assign(Error("群聊不存在"), { status: 404 });
@@ -457,7 +458,7 @@ export function createGroups({
     });
   }
   async function run(j) {
-    let version;
+    let version, signature;
     try {
       const prompt = transaction(() => {
         if (
@@ -478,6 +479,7 @@ export function createGroups({
           return null;
         }
         version = r.roster_version;
+        signature = rosterSignature(r);
         const cursor = sql(
           "SELECT * FROM group_delivery WHERE room_id=? AND member_id=?",
         ).get(j.room_id, j.member_id) ?? {
@@ -496,7 +498,7 @@ export function createGroups({
         return packContext(
           r,
           m,
-          cursor,
+          needsRoster(r, cursor, signature),
           sql("SELECT *" + filter + " ORDER BY seq DESC").iterate(...params),
           n,
         );
@@ -521,11 +523,13 @@ export function createGroups({
           return;
         const r = get(j.room_id),
           m = r.members.find((m) => m.member_id === j.member_id);
-        sql("INSERT OR REPLACE INTO group_delivery VALUES(?,?,?,?)").run(
+        sql(`INSERT OR REPLACE INTO group_delivery
+          (room_id,member_id,last_delivered_seq,last_roster_version,last_roster_signature) VALUES(?,?,?,?,?)`).run(
           j.room_id,
           j.member_id,
           j.through_seq,
           version,
+          signature,
         );
         append(r, reply, m, j.epoch, j.hop + 1);
       });
