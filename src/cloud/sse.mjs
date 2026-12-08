@@ -1,6 +1,6 @@
 import {createGroupReceiver} from "./groups.mjs";
 import {addressesLocalAgent, channelCursor, packChannelHistory} from "./session-room.mjs";
-import { deliveryPolicy } from "../core/mesh-modes.mjs";
+import { COWORK_NOTICE, deliveryPolicy } from "../core/mesh-modes.mjs";
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { formatAttachmentsBlock, isSensitiveFile, MAX_INLINE_BYTES, saveIncomingAttachments } from "./attachments.mjs";
@@ -56,6 +56,25 @@ async function* events(body) {
       if (event?.payload) yield event;
     }
     if (buffer.length > 2 * MAX_INLINE_BYTES) throw new Error("SSE frame too large");
+  }
+}
+
+// Subscribe first so live frames are buffered while older work is scheduled in sequence.
+async function* incomingEvents(stream, request) {
+  try {
+    if (stream.headers.get("x-mesh-channel-inbox") === "1") {
+      let after = 0;
+      for (;;) {
+        const page = await request("/v1/channel-inbox?after="+after);
+        for (const msg of page.messages) yield {type:"channel.message",payload:msg};
+        if (page.next == null) break;
+        if (!Number.isSafeInteger(page.next) || page.next <= after) throw Error("云端收件箱游标未推进");
+        after = page.next;
+      }
+    }
+    yield* events(stream.body);
+  } finally {
+    await stream.body.cancel().catch(() => {});
   }
 }
 
@@ -166,35 +185,48 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
         const { harness, thread_id: thread } = target;
         const { mode, wake } = human ? {mode:"chat",wake:true}
           : deliveryPolicy({mode:msg.mode || "chat", wake:msg.wake, wait:false});
-        let prompt;
-        if (room && wake) {
-          cursor = channelCursor(config.url,account,msg.channel_id,target);
-          const since = cursor.read();
-          if (msg.seq <= since) return;
-          prompt = await packChannelHistory({message:msg,account,binding,target,since,request,cursor,
-            filesFor:row => receiveFiles(row,request,inboxDir,digest(JSON.stringify([config.url,account,row.channel_id,row.msg_id])),signal)});
-        } else {
-          const files = await receiveFiles(msg,request,inboxDir,key,signal);
-          prompt = (msg.body || "") + formatAttachmentsBlock(files);
+        const cowork = mode === "cowork" && !human;
+        const idempotencyKey = "mesh-cloud:"+key;
+        cursor = room && wake ? channelCursor(config.url,account,msg.channel_id,target) : null;
+        const since = cursor?.read() ?? 0;
+        // A context cursor can cover a missed message. Only its own durable turn proves acceptance.
+        let turn = (msg.state === "files_ready" || (cursor && msg.seq <= since))
+          ? await bridge.findInboundTurn?.(harness,idempotencyKey) : null;
+        if (turn && turn.thread_id !== thread) throw Error("频道绑定已变更，原投递不会重复唤醒");
+        if (!turn) {
+          let prompt;
+          if (cursor) {
+            prompt = await packChannelHistory({message:msg,account,binding,target,since:Math.min(since,msg.seq-1),request,cursor,
+              filesFor:row => receiveFiles(row,request,inboxDir,digest(JSON.stringify([config.url,account,row.channel_id,row.msg_id])),signal)});
+          } else {
+            const files = await receiveFiles(msg,request,inboxDir,key,signal);
+            prompt = (msg.body || "") + formatAttachmentsBlock(files);
+          }
+          if (cowork && wake) prompt = COWORK_NOTICE + " 发回此频道。频道：" + msg.channel_id + "，模式：cowork。\n\n" + prompt;
+          if (!human && msg.state !== "files_ready") await receipt("files_ready");
+          signal.throwIfAborted();
+          turn = await bridge.sendMessage({
+            harness, thread, mode, wake, message:prompt,
+            external_source: `@${msg.sender_id} (${msg.channel_id})`, idempotencyKey, wait:false,
+          }, human ? undefined : {hub_url:config.url,account_id:account,channel_id:msg.channel_id,msg_id:msg.msg_id});
         }
-        if (!human) await receipt("files_ready");
-        signal.throwIfAborted();
-        let turn = await bridge.sendMessage({
-          harness, thread, mode, wake, message:prompt,
-          external_source: `@${msg.sender_id} (${msg.channel_id})`, idempotencyKey:"mesh-cloud:"+key, wait:false,
-        }, human ? undefined : {hub_url:config.url,account_id:account,channel_id:msg.channel_id,msg_id:msg.msg_id});
         const turnId = turn?.turn_id;
-        if (cursor && (turn?.status === "completed" || (turnId && pending.has(turn?.status)))) {
+        const accepted = turn?.status === "completed" || (turnId && pending.has(turn?.status));
+        if (cursor && accepted) {
           cursor.advance(msg.seq);
         }
         dispatched();
-        while (wake && turnId && pending.has(turn?.status)) {
-          await delay(pollMs, signal);
-          turn = await bridge.getTurnStatus({ turnId, harness });
+        if (cowork && (accepted || (!wake && turn?.status === "recorded"))) {
+          outcome = ["agent_done", ""];
+        } else {
+          while (wake && turnId && pending.has(turn?.status)) {
+            await delay(pollMs, signal);
+            turn = await bridge.getTurnStatus({ turnId, harness });
+          }
+          outcome = (wake ? turn?.status === "completed" : turn?.status === "recorded")
+            ? ["agent_done", turn.reply ?? turn.final_reply ?? ""]
+            : ["failed", turn?.error || `本机回合状态：${turn?.status || "未知"}`];
         }
-        outcome = (wake ? turn?.status === "completed" : turn?.status === "recorded")
-          ? ["agent_done", turn.reply ?? turn.final_reply ?? ""]
-          : ["failed", turn?.error || `本机回合状态：${turn?.status || "未知"}`];
       } catch (error) {
         signal.throwIfAborted();
         outcome = ["failed", error.message];
@@ -232,7 +264,7 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
         signal.throwIfAborted();
         health = { connected: true, account_id: me, url: config.url, last_error: null };
         if(groups)void groups.sync(me);
-        for await (const event of events(stream.body)) {
+        for await (const event of incomingEvents(stream, request)) {
           if (signal.aborted) return;
           if (groups && ["group.invited","group.updated","group.dissolved","group.message"].includes(event.type)) {
             onChannelsChanged("groups");void groups.sync(me);continue;

@@ -241,7 +241,11 @@ export function createTurnStore({directory, resolveThread, findRolloutFile, read
     }, at - now);
     wakeTimer.unref();
   }
-  function getTurnStatus({turnId} = {}) {
+  function getTurnStatus({turnId, idempotencyKey} = {}) {
+    if (idempotencyKey) {
+      const row = connect().prepare("SELECT id FROM turns WHERE idem=?").get(idempotencyKey);
+      return row ? refresh(row.id) : null;
+    }
     if (turnId) return refresh(turnId);
     const ids = connect().prepare("SELECT id FROM turns ORDER BY rowid DESC LIMIT 20").all();
     return {turns:ids.map(row=>refresh(row.id))};

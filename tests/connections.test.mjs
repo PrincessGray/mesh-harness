@@ -122,6 +122,12 @@ test("channel timeline uses sender status and send time, the receiving Agent and
   assert.equal(channelMessageParts({...message,sender_id:"bob"},"alice","bob",t=>t)[1].name,"alice 的 Agent");
 });
 
+test("a cowork queue acknowledgement is delivered without an Agent reply bubble",()=>{
+  const row={sender_id:"bob",sender_type:"agent",mode:"cowork",state:"agent_done",reply:"",body:"一起复核",created_at:"09:01"};
+  const parts=channelMessageParts(row,"alice","bob",t=>t);
+  assert.equal(parts.length,1);assert.equal(parts[0].meta,"已送达 · 09:01");
+});
+
 test("direct routing considers both invitation directions; new messages prefer a live channel, then an existing chat invitation", () => {
   const c=(channel_id,status,initiator_id,channel_mode="chat",updated_at="2026-01-01")=>({channel_kind:"direct",channel_id,status,initiator_id,channel_mode,updated_at});
   const rows=[c("old","active","bob"),c("live","active","alice","task","2026-02-01"),c("in","pending","bob"),

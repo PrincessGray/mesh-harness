@@ -48,9 +48,9 @@ export function createChannelTurns(options) {
     if (!exists() || !msg?.msg_id || !msg.channel_id || msg.sender_id !== account ||
         msg.channel_kind === "direct" || !terminal(msg.state)) return false;
     const failed = msg.state === "failed";
-    const updated = open().prepare(`UPDATE turns SET status=?,reply=?,error=?,updated=?
+    const updated = open().prepare(`UPDATE turns SET status=?,reply=CASE WHEN mode='cowork' AND ?='completed' THEN '' ELSE ? END,error=?,updated=?
       WHERE status='running' AND thread=? AND id=(SELECT turn_id FROM cloud_messages WHERE hub=? AND account=? AND msg_id=?)`)
-      .run(failed?"failed":"completed",failed?null:String(msg.reply ?? ""),failed?String(msg.reply || msg.error || "远端执行失败"):null,
+      .run(failed?"failed":"completed",failed?"failed":"completed",failed?null:String(msg.reply ?? ""),failed?String(msg.reply || msg.error || "远端执行失败"):null,
         now(),msg.channel_id,hub,account,msg.msg_id);
     if (updated.changes) return true;
     // SSE may beat the HTTP response. Buffer only while a matching POST is in flight.
@@ -94,7 +94,8 @@ export function createChannelTurns(options) {
         conn.exec("BEGIN IMMEDIATE");
         try {
           conn.prepare("UPDATE cloud_messages SET msg_id=?,seq=? WHERE turn_id=?").run(msgId,ack.seq ?? null,id);
-          conn.prepare("UPDATE turns SET status='running',updated=? WHERE id=?").run(now(),id);
+          const delivered = policy.mode === "cowork" && !policy.wait;
+          conn.prepare("UPDATE turns SET status=?,updated=? WHERE id=?").run(delivered ? "completed" : "running",now(),id);
           conn.exec("COMMIT");
         } catch(e) { conn.exec("ROLLBACK"); throw e; }
         if (!policy.wait) accepted = get(id);

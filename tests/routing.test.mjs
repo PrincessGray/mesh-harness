@@ -455,11 +455,14 @@ test("async return policy is persisted before completion, including explicit han
   const f = await setup(t), h=f.hub(), worker=f.worker();
   const req={harness:"codex",thread:c,source_harness:"antigravity",source_thread:a,wait:false};
   for (const [mode, settings, expectReturn] of [
-    ["task",{wake_on_return:false},false], ["cowork",{},true],
+    ["task",{wake_on_return:false},false], ["cowork",{},false], ["cowork",{wake_on_return:true},true],
     ["handoff",{wake:true},false], ["handoff",{wake:true,wake_on_return:true},true],
   ]) {
-    const sent=await h.sendMessage({...req,mode,...settings,message:mode+String(expectReturn)});
+    const idempotencyKey=mode+String(expectReturn);
+    const sent=await h.sendMessage({...req,mode,...settings,idempotencyKey,message:idempotencyKey});
+    assert.equal(h.findInboundTurn("codex",idempotencyKey).turn_id,sent.turn_id);
     assert.equal(sent.return_status==="blocked",!expectReturn);
+    if (mode === "cowork") assert.match(f.wires.at(-1).message,/cowork 协作模式.*显式调用 send_message/);
     await completeCodexDelivery(f,f.wires.at(-1).message,"done");
     const observer=f.hub(); await observer.pumpReturns();
     const done=observer.getTurnStatus({turnId:sent.turn_id});

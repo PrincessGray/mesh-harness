@@ -114,9 +114,10 @@ export function nativeCliTurns(options, harness, exe, profile) {
       }
     }
   }
-  function getTurnStatus({ turnId } = {}) {
+  function getTurnStatus({ turnId, idempotencyKey } = {}) {
     pump();
-    if (!existsSync(file)) return turnId ? null : { turns: [] };
+    if (!existsSync(file)) return turnId || idempotencyKey ? null : { turns: [] };
+    if (idempotencyKey) return receipt(db().prepare("SELECT * FROM turns WHERE idem=?").get(idempotencyKey),harness,db());
     return turnId ? receipt(db().prepare("SELECT * FROM turns WHERE id=?").get(turnId), harness, db())
       : { turns: db().prepare("SELECT * FROM turns ORDER BY rowid DESC LIMIT 30").all().map(row => receipt(row, harness, db())) };
   }

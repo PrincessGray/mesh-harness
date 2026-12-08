@@ -119,7 +119,9 @@ export function createAntigravityAdapter(options={}) {
     }
     return outcome;
   }
-  function getTurnStatus({turnId}={}){return turnId?view(db().prepare("SELECT * FROM turns WHERE id=?").get(turnId)):
+  function getTurnStatus({turnId,idempotencyKey}={}){
+    if (idempotencyKey) return view(db().prepare("SELECT * FROM turns WHERE idem=?").get(idempotencyKey));
+    return turnId?view(db().prepare("SELECT * FROM turns WHERE id=?").get(turnId)):
     {turns:db().prepare("SELECT * FROM turns ORDER BY rowid DESC LIMIT 30").all().map(view)};}
   const active=()=>Boolean(db().prepare("SELECT 1 FROM heartbeat WHERE at>?").get(Date.now()-15000));
   async function send({thread,message,mode="task",source=null,route,handoffId=null,idempotencyKey=null,wait=false,suppressReturn = false, onSubmitted = null, timeoutSec=900}={}){

@@ -14,7 +14,7 @@ import { createDeepSeekAdapter } from "./adapters/deepseek.mjs";
 
 import { createWorkBuddyAdapter } from "./adapters/workbuddy.mjs";
 import { createDoubaoAdapter } from "./adapters/doubao.mjs";
-import { deliveryPolicy } from "./mesh-modes.mjs";
+import { COWORK_NOTICE, deliveryPolicy } from "./mesh-modes.mjs";
 import { createChannelTurns } from "./channel-turns.mjs";
 import { createRecordedTurns } from "./recorded-turns.mjs";
 
@@ -207,10 +207,16 @@ export function createAgentHub(options = {}) {
       onSubmitted?.(receipt);
       return receipt;
     }
+    if (request.mode === "cowork" && !route.channel_origin && typeof request.message === "string" && request.message.trim()) {
+      const instruction = request.wake_on_return || request.wait
+        ? "[cowork 协作模式] 本轮已显式请求结果。继续与发起会话协作时，请显式调用 send_message"
+        : COWORK_NOTICE;
+      request = {...request, message:instruction + "，使用 cowork 模式发回原会话。\n\n" + request.message};
+    }
     const source=returnResult?{harness:route.from.harness,thread:route.from.thread}:null;
     const suppressReturn = !returnResult || request.wait === true || request.wake_on_return === false;
     // Keep pre-policy handoffs quiet while allowing new, explicitly requested receipts.
-    if (request.mode === "handoff" && !suppressReturn) route = {...route, wake_on_return:true};
+    if ((request.mode === "handoff" || request.mode === "cowork") && !suppressReturn) route = {...route, wake_on_return:true};
     return adapters[route.to.harness].send({...request,thread:route.to.thread,source,route,suppressReturn,onSubmitted});
   }
 
@@ -224,6 +230,8 @@ export function createAgentHub(options = {}) {
   // No local Harness is asked to resolve or run the remote endpoint.
   async function sendChannelTurn({hub,account,source,channelId,targetThreadId,request,post,fingerprint}) {
     const policy = deliveryPolicy(request);
+    // A remote cowork receipt acknowledges delivery, never a model answer.
+    if (policy.mode === "cowork") policy.wake_on_return = false;
     const from = await endpoint(source.harness,source.thread_id);
     if (from.thread !== source.thread_id) throw Error("原会话身份已变更");
     const to = {harness:"channel",thread:channelId,label:channelId,target_thread_id:targetThreadId ?? null};
@@ -231,7 +239,7 @@ export function createAgentHub(options = {}) {
       ...(request.reply_to ? {reply_to:request.reply_to} : {})};
     return channels.send({route,hub,account,message:request.message,policy,post,fingerprint,
       key:request.idempotency_key ?? request.idempotencyKey, timeoutSec:request.timeout_sec ?? request.timeoutSec,
-      resumeOnTimeout:policy.wait && policy.wake && (request.wake_on_return ?? (policy.mode !== "handoff")),
+      resumeOnTimeout:policy.mode !== "cowork" && policy.wait && policy.wake && (request.wake_on_return ?? (policy.mode !== "handoff")),
       onTerminal:() => void pumpReturns().catch(e=>console.error("[mesh return]",e.message))});
   }
 
@@ -379,6 +387,10 @@ export function createAgentHub(options = {}) {
         const creating = t.mode === "create";
         const remote = adapter === channels;
         const abnormal=["aborted","failed"].includes(t.status) || ((creating || remote) && t.status === "delivery_uncertain");
+        if (t.mode === "cowork" && (remote || !t.route?.wake_on_return)) {
+          adapter.markReturn(t.turn_id, {turn_id:null, status:"blocked"});
+          continue;
+        }
         if(!abnormal && t.mode==="handoff" && !t.route?.wake_on_return){adapter.markReturn(t.turn_id,{turn_id:null,status:"blocked"});continue;}
         if(!abnormal && !remote && !t.reply?.trim())continue;
         const cutoff=t.snapshot_cutoff;
@@ -423,6 +435,7 @@ export function createAgentHub(options = {}) {
   return {
     pumpReturns,listHarnesses,createThread,resolveEndpoint:endpoint,
     sendChannelTurn,cloudContext,syncChannelReceipt,pendingChannelMessages:channels.pendingMessages,
+    findInboundTurn(harness,idempotencyKey) { return adapters[normalizeHarness(harness)].getTurnStatus({idempotencyKey}); },
     listThreads,
     readThread,
     sendMessage,

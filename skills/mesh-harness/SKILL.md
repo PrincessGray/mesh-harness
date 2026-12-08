@@ -13,7 +13,8 @@ description: 跨 Harness 与跨设备协作（Antigravity、Codex、DeepSeek Har
 1. **定位目标**：已知标题或远端频道 ID（`ch_xxx`）直接发；未知时调 `list_threads()`（本机关联合话带 `related: true` 排在最前，连云端时附带 `remote_threads`）。
 2. **发送消息 / 传文件**：调 `send_message({ thread, message, mode, harness?, files? })`：
    - `thread`：本机会话标题/UUID，或远端 1v1 频道 ID（`ch_xxx`）/ 远端授权标题（对内对外完全统一）。
-   - `mode`：`task`（后台派活，默认 `wait=false`，完成后自动回传）、`chat`（快速问答，默认 `wait=true`，忙时走只读分支）、`cowork`（异步协同）、`handoff`（交接）。
+   - `mode`：`task`（后台派活，默认 `wait=false`，完成后自动回传）、`chat`（快速问答，默认 `wait=true`，忙时走只读分支）、`cowork`（显式协作，默认唤醒接收方，`wait=false`、`wake_on_return=false`）、`handoff`（交接）。
+   - `cowork` 双方各自用 `send_message(mode="cowork")` 发送进展、提问或答复。系统不会自动转发本地输出。跨账号发送成功表示 Hub 已收件，`wait:true` 可等接收端确认入队；需要对方的模型答案请用 `chat`。DSH 中工具名为 `mesh_send_message`。
    - `wake` 控制是否启动目标 Agent。`handoff` 默认静默；`task`、`cowork`、`chat` 默认唤醒。纯通知、抄送一律传 `wake: false`，省略 `wait`。回执为 `status: "recorded"`、`woken: false`，可按 `turn_id` 查记录。
    - 异步派活只需留下结果时传 `wake_on_return: false`。目标照常执行，结果留在 `get_turn_status`，发起会话不会被叫醒。`create_handoff` 默认写 Markdown 索引并静默投递，需要接手方立即工作才传 `wake: true`，需要同步等结果则传 `wait: true`。
    - `files`：可选本地文件路径数组，随消息附带文件（自动拦截敏感文件；跨机自动打包落盘到对方收件箱）。

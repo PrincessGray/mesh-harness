@@ -290,10 +290,12 @@ export function channelMessageParts(message, accountId, peerId, formatTime) {
     return [{error:message.sender_id+" 的 Agent："+message.body, meta:formatTime(message.created_at)}];
   }
   const mine = message.sender_id === accountId;
+  const queuedCowork = message.mode === "cowork" && message.sender_type === "agent" && message.state === "agent_done" && !message.reply;
+  const stateLabel = queuedCowork ? "已送达" : (messageStates[message.state] || message.state);
   const sent = {
     mine, name:message.sender_type === "agent" ? message.sender_id + " 的 Agent" : message.sender_id,
     body:message.body, files:message.files || message.attachments,
-    meta:[messageStates[message.state] || message.state, formatTime(message.created_at)].filter(Boolean).join(" · "),
+    meta:[stateLabel, formatTime(message.created_at)].filter(Boolean).join(" · "),
   };
   if (!message.reply) return [sent];
   const meta = formatTime(message.updated_at || message.created_at);

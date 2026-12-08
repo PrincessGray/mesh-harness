@@ -10,9 +10,10 @@
 
 ## `send_message` 细节与传文件
 - 参数：`{ thread, message, mode?, harness?, files?, wake?, wait?, wake_on_return?, reply_to?, source_harness?, source_thread? }`
-- `mode`：`chat`（默认 `wait=true`，忙时走只读临时分支）、`task`（默认 `wait=false`，完成后自动回传）、`cowork`（异步协同）、`handoff`（交接，不回推确认噪音）。
+- `mode`：`chat`（默认 `wait=true`，忙时走只读临时分支）、`task`（默认 `wait=false`，完成后自动回传）、`cowork`（显式协作，默认唤醒接收方，`wait=false`、`wake_on_return=false`）、`handoff`（交接，不回推确认噪音）。
+- `cowork` 双方各自用 `send_message(mode="cowork")` 发送进展、提问或答复。系统不会自动转发本地输出。跨账号发送成功表示 Hub 已收件，`wait:true` 可等接收端确认入队；需要对方的模型答案请用 `chat`。DSH 中工具名为 `mesh_send_message`。
 - 交接默认静默。纯通知和抄送显式传 `wake: false`，此时 `wait` 默认 `false`；显式 `wait: true` 冲突。静默消息写入 Mesh 账本。
-- 异步任务、协作和显式异步聊天默认在完成时唤醒发起方。传 `wake_on_return: false` 可只通过 `get_turn_status` 获取结果。同步等待和外部来源无需回流唤醒。
+- 异步任务和显式异步聊天默认在完成时唤醒发起方。本机 cowork 只有显式传 `wake_on_return:true` 才会在结束时唤醒来源。传 `wake_on_return: false` 可只通过 `get_turn_status` 获取结果。同步等待和外部来源无需回流唤醒。
 - 跨机使用 `wake` 覆盖模式默认值时，云端 Hub 必须在 SSE 消息中保留该字段。旧 Hub 会丢弃它，接收方只能按 `mode` 的默认值处理。例如要向旧 Hub 发静默通知，应使用 `mode: "handoff"`。
 - `files`：本地文件路径数组。本机直发附绝对路径；跨机发 `ch_xxx` 自动打包并在对方 `~/.agent-mesh/inbox/` 按 `sha256` 落盘（同版复用、同名异版加短哈希后缀不覆盖）。自动硬拦截 `.env*`、`*.pem`、`*.key`、`credentials.json`、`id_rsa*`；单文件 `>= 100 MB` 拦截提示。
 

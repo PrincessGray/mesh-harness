@@ -39,8 +39,9 @@ test("four-role rooms address exact members, preserve unread history across rest
     const url=new URL(req.url,"http://localhost");
     const json=obj=>res.end(JSON.stringify(obj));
     if(url.pathname==="/v1/me") return json({account_id:account});
+    if(url.pathname==="/v1/channel-inbox") return json({messages:rows.filter(row=>row.mode==="cowork" && row.sender_id!==account && ["delivered","files_ready"].includes(row.state)),next:null});
     if(url.pathname==="/v1/events"){
-      res.writeHead(200,{"Content-Type":"text/event-stream"});
+      res.writeHead(200,{"Content-Type":"text/event-stream","X-Mesh-Channel-Inbox":"1"});
       res.write(": online\n\n");
       streams.set(account,res);
       res.on("close",()=>{if(streams.get(account)===res) streams.delete(account);});
@@ -73,8 +74,12 @@ test("four-role rooms address exact members, preserve unread history across rest
     const client=createCloudSseReceiver({getConfig:()=>({url,token:account}),inboxDir:dir,reconnectMs:10,pollMs:5,onLog:m=>errors.push(m),
       bridge:{sendMessage:async(args,origin)=>{
         calls[account].push({args,origin});
+        if(args.mode==="cowork") return {status:account==="bob"?"queued":"completed",turn_id:"cw-"+origin.msg_id,reply:"本地私有输出"};
         if(refuseNext){refuseNext=false;return {status:"failed",error:"本地拒绝投递"};}
         return {status:"completed",reply:"回复来自 "+account+"-"+calls[account].length+" @所有人",turn_id:"turn-"+account};
+      },findInboundTurn:(harness,key)=>{
+        const hit=calls[account].find(call=>call.args.harness===harness && call.args.idempotencyKey===key);
+        return hit && {turn_id:"prior-"+hit.origin?.msg_id,thread_id:hit.args.thread,status:"queued"};
       },syncChannelReceipt:(_url,me,msg)=>synced.push({me,msg})}});
     clients.set(account,client);client.start();return client;
   }
@@ -153,6 +158,36 @@ test("four-role rooms address exact members, preserve unread history across rest
   await until(()=>rows.some(r=>r.response_to===retry.msg_id));
   assert.match(calls.alice.at(-1).args.message,/重试资料/);
   assert.equal(cursor.read(),retry.seq);
+
+  await t.test("two Agents explicitly exchange cowork messages and files across an SSE interruption",async()=>{
+    bound.bob=true;
+    const before={alice:calls.alice.length,bob:calls.bob.length};
+    const send=(who,text)=>append(who,text,{sender_type:"agent",source_thread:target(who),mode:"cowork",
+      attachments:[{name:who+".md",content_base64:Buffer.from(text).toString("base64")}]});
+    // Bob is offline when Alice posts. His new stream must backfill before consuming new events.
+    const old=streams.get("bob");streams.delete("bob");old.end();
+    const first=send("alice","附件一");
+    await until(()=>first.state==="agent_done");
+    const second=send("bob","答复一"), third=send("alice","附件二");
+    emit("channel.message",third);
+    const fourth=send("bob","答复二");
+    for(const msg of [first,second,third,fourth]) {
+      await until(()=>msg.state==="agent_done");
+      assert.equal(msg.reply,"");
+      const me=msg.sender_id==="bob"?"alice":"bob";
+      const delivered=calls[me].filter(call=>call.origin?.msg_id===msg.msg_id);
+      assert.equal(delivered.length,1);
+      assert.match(delivered[0].args.message,/^\[cowork 协作模式\].*send_message.*ch_test/);
+      assert.ok(delivered[0].args.message.includes(msg.body));
+      assert.ok(delivered[0].args.message.includes(msg.sender_id+".md"));
+    }
+    assert.equal(calls.alice.length,before.alice+2);assert.equal(calls.bob.length,before.bob+2);
+    // Upgrade recovery: the old receiver advanced its cursor but never issued the final PATCH.
+    first.state="files_ready";first.reply=null;
+    clients.get("bob").close();connect("bob");
+    await until(()=>first.state==="agent_done");
+    assert.equal(first.reply,"");assert.equal(calls.bob.length,before.bob+2);
+  });
   assert.deepEqual(errors,[]);
 });
 

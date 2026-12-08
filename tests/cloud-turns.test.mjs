@@ -127,7 +127,7 @@ test("wait=true receives the reply even when SSE precedes POST acknowledgement, 
 
 test("a remote failure is persisted and returned once after the local process misses the event",async t=>{
   const f=await fixture(t);
-  const sent=await f.send({mode:"cowork",wait:false});
+  const sent=await f.send({mode:"task",wait:false});
   await f.restart(()=>f.finish(f.messages[0],"failed","工作区权限不足",false));
   await eventually(()=>f.status(sent.turn_id).return_turn_id);
   assert.equal(f.status(sent.turn_id).status,"failed");assert.equal(f.status(sent.turn_id).error,"工作区权限不足");
@@ -163,4 +163,25 @@ test("a synchronous waiter ignores files_ready and returns the actual terminal e
   const result=await waiting;
   assert.equal(result.status,"failed");assert.equal(result.error,"依赖缺失");
   assert.equal(result.return_status,"blocked");await f.pump();assert.equal(f.wakes.length,0);
+});
+
+test("remote cowork completes on Hub acceptance; wait:true waits only for the receiving queue", async t=>{
+  const f=await fixture(t);
+  const sent=await f.send({mode:"cowork",idempotency_key:"explicit"});
+  assert.equal(sent.status,"completed");
+  assert.equal(sent.return_status,"blocked");
+  assert.equal(sent.wake_on_return,false);
+  assert.equal((await f.send({mode:"cowork",idempotency_key:"explicit"})).turn_id,sent.turn_id);
+  assert.equal(f.messages.length,1);
+  f.finish(f.messages[0],"agent_done","old Hub output");
+  const wait=f.send({mode:"cowork",wait:true,timeout_sec:2});
+  await eventually(()=>f.messages.length===2);
+  f.finish(f.messages[1],"agent_done","old Hub output");
+  const ack=await wait;
+  assert.equal(ack.status,"completed");assert.equal(ack.reply,"");
+  const timeout=await f.send({mode:"cowork",wait:true,timeout_sec:1});
+  assert.equal(timeout.wait_timed_out,true);assert.equal(timeout.return_status,"blocked");
+  f.finish(f.messages[2],"agent_done","");
+  await eventually(()=>f.status(timeout.turn_id).status==="completed");
+  await f.pump();assert.equal(f.wakes.length,0);
 });
