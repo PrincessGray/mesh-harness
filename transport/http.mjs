@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { forDisplay, formatMcpResult } from "../core/addresses.mjs";
 import { TOOLS } from "../mesh-tool-definitions.mjs";
 import { getCloudHubConfig, setCloudHubConfig, clearCloudHubConfig } from "../cloud/config.mjs";
-import { routedTurnStatus, channelScope, listAgentChannels, acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
+import { callCloudHub, routedTurnStatus, channelScope, listAgentChannels, acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
 import { createPairHost } from "../cloud/pair.mjs";
 import { createGroups } from "../core/groups.mjs";
 import { createCloudSseReceiver } from "../cloud/sse.mjs";
@@ -68,6 +68,17 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
     if (!id || cfg.url !== now?.url || cfg.token !== now?.token) throw Error("云端账号已切换，请重试");
     return JSON.stringify([cfg.url,id]);
   }
+  // Transfer only explicit room membership fields to the cloud. Local directory rows may include cwd or paths.
+  async function cloudRoomAgents(members) {
+    if (!Array.isArray(members) || members.length > 12) throw Object.assign(Error("无效的群成员列表"),{status:400});
+    return Promise.all(members.map(async member => {
+      const {member_id, harness, thread_id, display_name, handle, note, status, owner_account_id, owner_user_id} = member;
+      if (member.kind === "new" || !thread_id) throw Object.assign(Error("请选择本机已有会话"),{status:400});
+      // Existing bindings can still be muted or removed after their native session is archived.
+      const endpoint = member_id ? {harness,thread:thread_id} : await bridge.resolveEndpoint(harness,thread_id);
+      return {member_id,harness:endpoint.harness,thread_id:endpoint.thread,display_name,handle,note,status,owner_account_id,owner_user_id};
+    }));
+  }
   const pairHost = () => pairs ??= createPairHost({bridge,dataDir});
   const groupStore = () => groups ??= createGroups({bridge,dataDir,currentUser:() => knownUser() || "local",resume:resumePairs});
   if (resumePairs) { pairHost().start(); groupStore(); }
@@ -75,9 +86,10 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
   const dashboardStreams = new Set();
   const cloudSse = enableCloudSse ? createCloudSseReceiver({
     getConfig:getCloudHubConfig, bridge, onLog:m => console.error(m),
-    onChannelsChanged() {
+    enableGroups:true,
+    onChannelsChanged(kind="channels") {
       for (const res of dashboardStreams) {
-        if (!res.write("event: channels\ndata: {}\n\n")) {
+        if (!res.write("event: "+kind+"\ndata: {}\n\n")) {
           dashboardStreams.delete(res);
           res.end();
         }
@@ -245,15 +257,35 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
       if (pair && req.method === "DELETE") return sendJson(res,200,await pairHost().remove(pair[1]),true);
 
       if (pathname === "/api/groups") {
-        if (req.method === "GET") return sendJson(res,200,{rooms:groupStore().list()},true);
+        if (req.method === "GET") {
+          const rooms=groupStore().list().map(room=>({...room,scope:"local"}));
+          if(!getCloudHubConfig()) return sendJson(res,200,{rooms},true);
+          try {const remote=await callCloudHub("/v1/groups");return sendJson(res,200,{rooms:[...rooms,...remote.rooms]},true);}
+          catch(e){return sendJson(res,200,{rooms,cloud_error:e.message},true);}
+        }
         if (req.method === "POST") {
           const input = await readJsonBody(req);
+          if (input.scope==="cloud" || input.invite_accounts?.length) {
+            const {title, max_agents_per_user, max_total_agents, max_agent_hops, default_target, unmentioned_policy, note, invite_accounts} = input;
+            const agents = await cloudRoomAgents(input.agents ?? input.members ?? []);
+            const body = {title, max_agents_per_user, max_total_agents, max_agent_hops, default_target, unmentioned_policy, note, invite_accounts, agents};
+            return sendJson(res,201,await callCloudHub("/v1/groups",{method:"POST",body}),true);
+          }
           if (!input.users && !knownUser() && getCloudHubConfig()) {
             // An unavailable cloud identity must not prevent creating a local room.
             await currentAccount().catch(() => null);
           }
           return sendJson(res,201,await groupStore().createWithThreads(input),true);
         }
+      }
+      const cloudGroup = /^\/api\/groups\/(cgrp_[\w-]+)(?:\/(accept|decline|invite|agents|messages|dissolve))?$/.exec(pathname);
+      if (cloudGroup) {
+        const [ ,id,section ]=cloudGroup;
+        const path="/v1/groups/"+id+(section?"/"+section:"")+url.search;
+        const body=["POST","PATCH","PUT"].includes(req.method) ? await readJsonBody(req) : null;
+        if (body && (section==="accept" || section==="agents") && body.agents !== undefined) body.agents=await cloudRoomAgents(body.agents);
+        const data=await callCloudHub(path,{method:req.method,body});
+        return sendJson(res,req.method==="POST" && section==="messages"?201:200,data,true);
       }
       const group = /^\/api\/groups\/([\w-]+)(?:\/(messages|members)(?:\/([^/]+))?)?$/.exec(pathname);
       if (group) {

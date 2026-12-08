@@ -89,6 +89,7 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
       type: "channel.message",
       payload: {
         msg_id: "m_peer",
+        source_thread: {harness:"codex",thread_id:"kevin-agent"},
         channel_id: "ch_1",
         sender_id: "kevin",
         mode: "chat",

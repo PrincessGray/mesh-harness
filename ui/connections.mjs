@@ -274,7 +274,20 @@ const messageStates = {
   queued:"排队中", delivered:"已送达", files_ready:"附件已就绪", agent_done:"已回复", failed:"发送失败",
 };
 
+export function mentionInsertion(prefix, name) {
+  const space = /[\p{L}\p{N}_@]$/u.test(prefix) ? " " : "";
+  return space + "@" + name + " ";
+}
+
+export function channelAgentMembers(channel, account) {
+  if (!account || !channel.peer_account_id || (channel.channel_kind ?? "session") !== "session") return [];
+  return [account, channel.peer_account_id].map(owner => ({handle:owner+" 的 Agent", display_name:owner+"的Agent"}));
+}
+
 export function channelMessageParts(message, accountId, peerId, formatTime) {
+  if (message.response_to && message.state === "failed") {
+    return [{error:message.sender_id+" 的 Agent："+message.body, meta:formatTime(message.created_at)}];
+  }
   const mine = message.sender_id === accountId;
   const sent = {
     mine, name:message.sender_type === "agent" ? message.sender_id + " 的 Agent" : message.sender_id,

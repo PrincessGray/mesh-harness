@@ -1,4 +1,4 @@
-import { createDirectDrafts, directRoutes, directSubtitle, directComposerState, contactInitial, channelPlaceholder, channelStatus, invitationActions, parseJoinText, createHistoryCache, messageSeq, reconcileOutgoing, runningTurn, thinkingState, archiveChannel, archiveKey, bindingPair, channelState, contactDirectory, createSidebarCache, channelMessageParts, requestReactivation, isHistorical, readArchive, readPermanentPeers, restoreChannels, setPeerPermanent, sidebarChannelsKey } from "./connections.mjs";
+import { createDirectDrafts, directRoutes, directSubtitle, directComposerState, contactInitial, channelPlaceholder, channelStatus, invitationActions, parseJoinText, createHistoryCache, messageSeq, reconcileOutgoing, runningTurn, thinkingState, archiveChannel, archiveKey, bindingPair, channelState, contactDirectory, createSidebarCache, mentionInsertion, channelAgentMembers, channelMessageParts, requestReactivation, isHistorical, readArchive, readPermanentPeers, restoreChannels, setPeerPermanent, sidebarChannelsKey } from "./connections.mjs";
 
 import { displayMessage, escapeHtml as esc, groupMentions, renderMarkdown } from "./markdown.mjs";
 
@@ -196,6 +196,10 @@ function watchChannelUpdates() {
       buffer += value;
       const frames = buffer.split("\n\n");
       buffer = frames.pop();
+      if(frames.some(frame=>frame.startsWith("event: groups\n"))) {
+        void loadRooms().catch(err => notify(err.message));
+        if(view?.kind==="group" && view.data.scope==="cloud") void refreshView(view);
+      }
       if (frames.some(frame => frame.startsWith("event: channels\n")) &&
           (tab === "messages" || ["contact","direct"].includes(view?.kind) || directDrafts.hasWaiting()))
         void loadChannels().catch(() => {});
@@ -221,6 +225,10 @@ function updateAccount(data) {
     for (const key of outboxes.keys()) if (key.startsWith("contact:") || key.startsWith("guest:")) outboxes.delete(key);
     directDrafts.clear();
     channelsRequest++;
+    roomsRequest++;
+    rooms=rooms.filter(room=>room.scope!=="cloud");
+    if(view?.data?.scope==="cloud" || view?.kind==="groupManage") showEmpty();
+    void loadRooms().catch(err => notify(err.message));
     bindingDetails.clear();
     channels = sidebarCache.channels(account) ?? [];
     if (["contact","direct","peer","pairSetup","groupSetup","guest","joinSetup","channelSetup"].includes(view?.kind)) showEmpty();
@@ -427,8 +435,11 @@ async function loadRooms() {
   const request = ++roomsRequest;
   const data = await api("/api/groups");
   if (request !== roomsRequest) return;
-  rooms = data.rooms;
-  sidebarCache.saveRooms(rooms);
+  if(data.cloud_error) {
+    rooms=[...data.rooms,...rooms.filter(r=>r.scope==="cloud")];
+  } else rooms = data.rooms;
+  sidebarCache.saveRooms(rooms.filter(r=>r.scope!=="cloud"));
+  if(!data.cloud_error && view?.kind==="group" && view.data.scope==="cloud" && !rooms.some(r=>r.room_id===view.id)) showEmpty();
   paintLists();
 }
 function rowList(id, rows, type, describe, missing) {
@@ -695,6 +706,7 @@ function paintLists() {
     (r) => ({
       id: r.room_id,
       title: r.title,
+      status:r.my_status==="pending"?{label:"待你接受",tone:"incoming"}:null,
       sub: r.users.length + " 人 · " + r.members.filter(m=>m.status!=="removed").length + " 位 Agent",
       image: "#",
     }),
@@ -1281,12 +1293,17 @@ function groupRoster(v) {
   $("workspace").querySelector(".chat-head-title").textContent=v.data.title;
   $("workspace").querySelector(".chat-head-sub").textContent=v.data.users.length+" 人 · "+members.length+" 位 Agent";
   const labels=["所有人",...members.filter(m=>m.status!=="muted").map(m=>m.handle)];
+  renderMentionChips(v, labels);
+}
+
+function renderMentionChips(v, labels) {
   $("mentions").innerHTML=labels.map((name,i)=>'<button type="button" class="chip" data-mention="'+i+'">@'+esc(name)+'</button>').join("");
   $("mentions").onclick=e=>{
     const b=e.target.closest("[data-mention]");
     if (b) {
       const input = $("message");
-      input.setRangeText("@"+labels[b.dataset.mention]+" ", input.selectionStart, input.selectionEnd, "end");
+      const mention = mentionInsertion(input.value.slice(0,input.selectionStart), labels[b.dataset.mention]);
+      input.setRangeText(mention, input.selectionStart, input.selectionEnd, "end");
       input.focus();
       v.syncComposer();
     }
@@ -1321,7 +1338,8 @@ function renderMessages(v, prepend = false) {
     oldHeight = box.scrollHeight,
     top = box.scrollTop;
   const bottom = oldHeight - box.clientHeight - top < 40;
-  const members = v.kind === "group" ? v.data.members.filter(m => m.status === "active" || !m.status) : null;
+  const members = v.kind === "group" ? v.data.members.filter(m => m.status === "active" || !m.status)
+    : v.kind === "contact" ? channelAgentMembers(v.data, account.account_id) : null;
   const mentions = members && groupMentions(members);
   const agentMentions = members && groupMentions(members, false);
   // A human broadcast and an identical agent reply have different addressing semantics.
@@ -1357,7 +1375,7 @@ function renderMessages(v, prepend = false) {
         if (part.error) return '<div class="channel-error" role="note"><strong>投递失败：</strong>' + esc(part.error) +
           (part.meta ? ' <small>' + esc(part.meta) + '</small>' : '') + '</div>';
         return messageHtml({...part, bodyHtml:part.reply ? cleanBody(part.reply,"assistant") :
-          cleanBody(part.body,"user") + attachmentLabels(part.files)});
+          cleanBody(part.body,m.sender_type === "agent" ? "assistant" : "user") + attachmentLabels(part.files)});
       });
     }
     return messageHtml({
@@ -1620,6 +1638,7 @@ function paintDirectDraft(v) {
 }
 
 async function selectView(kind, data) {
+  if (kind === "group" && data.my_status === "pending") return showGroup(data);
   if (kind === "peer") return openPeer(data.id);
   if (kind === "contact" && data.channel_kind === "direct") {
     const person = allContacts().find(p => p.connections.some(c => c.channel_id === data.channel_id));
@@ -1635,7 +1654,7 @@ async function selectView(kind, data) {
   const isDirect=kind === "direct", isPerson=isDirect || kind === "contact";
   const activeId=isDirect ? directRoutes(data,account.account_id).active?.channel_id : undefined;
   const channelId=isDirect ? activeId : id;
-  const chatKey = isPerson ? "contact:"+JSON.stringify([sidebarChannelsKey(account), channelId ?? id]) : kind+":"+id;
+  const chatKey = isPerson ? "contact:"+JSON.stringify([sidebarChannelsKey(account), channelId ?? id]) : kind==="group" && data.scope==="cloud" ? "group:"+JSON.stringify([sidebarChannelsKey(account),id]) : kind+":"+id;
   const sameView=isPerson && view?.kind===kind && view.id===id;
   const continuing=sameView && view.chatKey===chatKey;
   const previousLog = continuing && $("log");
@@ -1741,6 +1760,10 @@ async function selectView(kind, data) {
       if(view===v)await showGroup(latest);
     });
   }
+  if (kind === "contact" && channelState(data) === "active") {
+    const agents = channelAgentMembers(data,account.account_id);
+    if (agents.length) renderMentionChips(v, ["所有人", ...agents.map(m => m.handle)]);
+  }
   if (kind === "contact" && channelState(data) !== "active") {
     $("message").disabled = true;
     v.syncComposer();
@@ -1775,7 +1798,7 @@ async function selectView(kind, data) {
         item.after = (await v.firstHistory) ?? messageSeq(v.rows.at(-1));
       }
       const attachments = picked.length ? await encodeFiles(picked) : undefined;
-      if (isPerson && v.accountScope !== sidebarChannelsKey(account))
+      if ((isPerson || data.scope==="cloud") && v.accountScope !== sidebarChannelsKey(account))
         throw new Error("云端账号已切换，请在当前账号重新发送");
       const receipt = kind === "guest" ? await api(v.history,"POST",{body:message,idempotency_key:crypto.randomUUID()}) : isGroup ? await api(v.history, "POST", {content:message}) :
         await api("/api/send", "POST", {

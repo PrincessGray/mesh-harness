@@ -9,7 +9,7 @@ function cloudDbPath() {
   return path.join(base, "codex-bridge", "cloud.sqlite");
 }
 
-function withCloudDb(fn) {
+export function withCloudDb(fn) {
   const file = cloudDbPath();
   mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);

@@ -16,6 +16,8 @@ export async function openGroupEditor(room, ui) {
     peers,
     me,
   } = ui;
+  const cloud = room?.scope === "cloud", pending = cloud && room.my_status === "pending";
+  const admin = !cloud || room.owner_account_id === me;
   const base = room
     ? "/api/groups/" + encodeURIComponent(room.room_id)
     : "/api/groups";
@@ -38,7 +40,9 @@ export async function openGroupEditor(room, ui) {
     "</label>";
   const page = openPage(
     room ? "groupManage" : "groupSetup",
-    room ? "群设置 / 成员" : "新建协作群",
+    pending ? "群聊邀请" : room ? "群设置 / 成员" : "新建协作群",
+    (pending ? '<p class="setup-label">'+esc(room.invited_by)+' 邀请你加入群聊「'+esc(room.title)+'」</p>'+(room.invite_note?'<p>'+esc(room.invite_note)+'</p>':"") : "") +
+    (cloud ? '<div class="group-section"><h2>群成员</h2><div class="user-chips">'+room.users.map(u=>'<span class="chip">'+esc(u.display_name)+(u.status==="pending"?" · 待接受":"")+'</span>').join("")+'</div>'+room.members.filter(m=>m.owner_account_id!==me).map(m=>'<p>'+icon(m.harness)+' '+esc(m.display_name)+' · '+esc(m.owner_account_id)+(m.status==="muted"?" · 已静音":"")+'</p>').join("")+'</div>' : "") +
     field(
       "roomTitle",
       "群名",
@@ -107,21 +111,28 @@ export async function openGroupEditor(room, ui) {
         "其他账号",
         '<input id="roomUsersExtra" placeholder="以空格或逗号分隔">',
       ) +
+      field("groupInviteNote","邀请备注（可选）", '<input id="groupInviteNote" maxlength="200" placeholder="说明这次协作的目的">') +
       "</div></details>" +
       '<div class="actions">' +
-      (room ? '<button class="btn" id="deleteRoom">解散群聊</button>' : "") +
+      (pending ? '<button class="btn" id="declineGroup">拒绝邀请</button>' : room && admin ? '<button class="btn" id="deleteRoom">解散群聊</button>' : "") +
       '<button class="btn btn-primary" id="createGroup">' +
-      (room ? "保存群设置" : "创建群聊") +
+      (pending ? "接受邀请" : room ? "保存群设置" : "创建群聊") +
       "</button></div>",
   );
   $("workspace").querySelector(".setup-body").classList.add("group-setup");
+  if (cloud) {
+    $("roomTitle").readOnly = !admin || pending;
+    for(const id of ["unmentioned","perLimit","totalLimit","hops"]) $(id).disabled=!admin || pending;
+    $("newHarness").closest("details").hidden=true;
+    if(pending) $("advancedGroup").hidden=true;
+  }
   $("unmentioned").value = room?.unmentioned_policy || "none";
   const err = (text) => {
     if (current(page)) $("setupError").textContent = text;
   };
   let busy = false;
   const draft = (room?.members || [])
-    .filter((m) => m.status !== "removed")
+    .filter((m) => m.status !== "removed" && (!cloud || m.owner_account_id===me))
     .map((m) => ({ ...m, persisted: true }));
   const choices = page.options;
   const accounts = () =>
@@ -136,6 +147,10 @@ export async function openGroupEditor(room, ui) {
       user_id,
       display_name: namesById.get(user_id) ?? user_id,
     }));
+  const invitees=()=> [...accounts()].filter(id=>id!==me && (!cloud || !room.users.some(u=>u.account_id===id)));
+  const cloudDraft=()=>cloud || (!room && invitees().length>0);
+  const ownCloudAgents = () => draft.map(m => ({member_id:m.persisted ? m.member_id : undefined, harness:m.harness, thread_id:m.thread_id,
+    handle:m.handle, display_name:m.display_name, status:m.status, note:m.note}));
   const selected = (t) =>
     draft.some((m) => m.harness === t.harness && m.thread_id === t.thread_id);
   function rules() {
@@ -156,6 +171,7 @@ export async function openGroupEditor(room, ui) {
   function paintPeople() {
     $("perLimit").placeholder = accounts().size === 1 ? "5" : "2";
     const ids = new Set([owner, ...people, ...peers().filter(Boolean)]);
+    $("newHarness").closest("details").hidden = cloudDraft();
     $("userChips").innerHTML = [...ids]
       .map(
         (id) =>
@@ -164,7 +180,7 @@ export async function openGroupEditor(room, ui) {
           '" aria-pressed="' +
           people.has(id) +
           '" ' +
-          (id === owner ? "disabled" : "") +
+          (id === owner || cloud && room.users.some(u=>u.account_id===id) ? "disabled" : "") +
           ">" +
           esc(id) +
           (id === owner ? "（我方）" : "") +
@@ -231,7 +247,7 @@ export async function openGroupEditor(room, ui) {
           input("display_name", "显示名", 100) +
           input("handle", "@称呼", 100) +
           input("note", "备注", 500) +
-          (accounts().size > 1
+          (!cloudDraft() && accounts().size > 1
             ? '<label class="group-field"><span>所属用户</span><select data-key="owner_user_id" ' +
               (m.persisted ? "disabled" : "") +
               ">" +
@@ -250,7 +266,7 @@ export async function openGroupEditor(room, ui) {
               "</select></label>"
             : "") +
           '</div><div class="actions">' +
-          (m.persisted
+          (m.persisted && cloud ? '<button class="btn" data-op="mute">'+(m.status==="muted"?"恢复":"静音")+'</button>' : m.persisted
             ? '<button class="btn" data-op="save">保存成员</button><button class="btn" data-op="mute">' +
               (m.status === "muted" ? "恢复" : "静音") +
               "</button>"
@@ -260,7 +276,7 @@ export async function openGroupEditor(room, ui) {
       })
       .join("");
     $("createGroup").disabled =
-      busy || !($("roomTitle").value.trim() && (room || draft.length));
+      busy || !($("roomTitle").value.trim() && (room || draft.length || invitees().length));
     $("groupDrop").classList.toggle("bound", !!draft.length);
     paintChoices();
   }
@@ -281,7 +297,7 @@ export async function openGroupEditor(room, ui) {
       while (used.has(name.toLowerCase())) name = base + "-" + ++n;
       return name;
     }
-    const handle = unique(t.harness),
+    const handle = unique(cloudDraft() ? me+" 的 Agent" : t.harness),
       title =
         (t.title || names[t.harness])
           .replace(/[@\r\n]/g, " ")
@@ -292,7 +308,7 @@ export async function openGroupEditor(room, ui) {
       kind,
       member_id: crypto.randomUUID(),
       handle,
-      display_name: unique(title),
+      display_name: cloudDraft() ? handle : unique(title),
       note: "",
       status: "active",
       owner_user_id: owner,
@@ -329,7 +345,8 @@ export async function openGroupEditor(room, ui) {
     if (!op || !card) return;
     const i = Number(card.dataset.member),
       m = draft[i];
-    if (!m.persisted) {
+    if (cloud || !m.persisted) {
+      if(op==="mute") {m.status=m.status==="muted"?"active":"muted";paintMembers();return;}
       draft.splice(i, 1);
       paintMembers();
       return;
@@ -395,19 +412,32 @@ export async function openGroupEditor(room, ui) {
     paintPeople();
     paintMembers();
   };
-  $("roomUsersExtra").onchange = () => {
+  $("roomUsersExtra").oninput = () => {
     paintPeople();
     paintMembers();
   };
   $("memberSearch").oninput = paintChoices;
   $("roomTitle").oninput = () => {
     $("createGroup").disabled =
-      busy || !($("roomTitle").value.trim() && (room || draft.length));
+      busy || !($("roomTitle").value.trim() && (room || draft.length || invitees().length));
   };
   $("createGroup").onclick = () =>
     action(async () => {
       const config = rules();
-      if (!room) room = await api(base, "POST", { ...config, members: draft });
+      if(cloudDraft() && draft.some(m=>!m.thread_id))throw Error("跨设备群请选择已有的本机会话");
+      if (!room) {
+        const invited=invitees();
+        room=await api(base,"POST",{...config,members:draft,...(invited.length?{scope:"cloud",invite_accounts:invited,
+          note:$("groupInviteNote").value,agents:ownCloudAgents()}:{})});
+      } else if(cloud) {
+        if(pending) room=await api(base+"/accept","POST",{agents:ownCloudAgents()});
+        else {
+          if(admin) room=await api(base,"PATCH",config);
+          room=await api(base+"/agents","PUT",{agents:ownCloudAgents()});
+          const invited=invitees();
+          if(invited.length)room=await api(base+"/invite","POST",{invite_accounts:invited,note:$("groupInviteNote").value});
+        }
+      }
       else {
         // Save room limits/owners first so newly added members are checked against the edited rules.
         room = await api(base, "PATCH", config);
@@ -440,9 +470,10 @@ export async function openGroupEditor(room, ui) {
       await refreshRooms();
       if (current(page)) await enter(room);
     });
-  if (room)
+  if (pending) $("declineGroup").onclick=()=>action(async()=>{await api(base+"/decline","POST",{});await refreshRooms();if(current(page))exit();});
+  if ($("deleteRoom"))
     $("deleteRoom").onclick = () => {
-      if (confirm("解散「" + room.title + "」并删除群聊记录？"))
+      if (confirm(cloud ? "解散「" + room.title + "」？所有成员将无法再进入。" : "解散「" + room.title + "」并删除群聊记录？"))
         action(async () => {
           await api(base, "DELETE");
           await refreshRooms();

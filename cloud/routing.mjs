@@ -3,7 +3,7 @@ import { deliveryPolicy } from "../core/mesh-modes.mjs";
 import { getCloudHubConfig } from "./config.mjs";
 import { prepareOutgoingFiles, prepareBrowserFiles, saveIncomingAttachments, formatAttachmentsBlock } from "./attachments.mjs";
 
-async function callCloudHub(pathname, { method = "GET", body = null } = {}, cfg = getCloudHubConfig()) {
+export async function callCloudHub(pathname, { method = "GET", body = null } = {}, cfg = getCloudHubConfig()) {
   if (!cfg) throw new Error("未配置云端协作服务（请设置 LIGHTNING_HUB_URL 与 LIGHTNING_HUB_TOKEN）");
   const res = await fetch(`${cfg.url}${pathname}`, {
     method, redirect: "error",

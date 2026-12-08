@@ -76,7 +76,7 @@ async function fixture(t) {
   });
   t.after(async () => { await close(hub); await fs.rm(dir, { recursive: true, force: true }); });
   function emit(overrides = {}, type = "channel.message") {
-    const payload = { msg_id: "m1", channel_id: "ch_1", sender_id: "peer", body: "来信", mode: "task", ...overrides };
+    const payload = { source_thread:{harness:"codex",thread_id:"peer-agent"}, msg_id: "m1", channel_id: "ch_1", sender_id: "peer", body: "来信", mode: "task", ...overrides };
     const frame = Buffer.from(`id: 42\r\nevent: ${type}\r\ndata: ${JSON.stringify({ type, payload })}\r\n\r\n`);
     const split = frame.indexOf(Buffer.from("来")) + 1;
     streams.at(-1).res.write(frame.subarray(0, split));

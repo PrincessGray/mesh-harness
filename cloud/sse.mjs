@@ -1,3 +1,5 @@
+import {createGroupReceiver} from "./groups.mjs";
+import {addressesLocalAgent, channelCursor, packChannelHistory} from "./session-room.mjs";
 import { deliveryPolicy } from "../core/mesh-modes.mjs";
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -97,7 +99,7 @@ async function receiveFiles(msg, request, inboxDir, sourceKey, signal) {
 }
 
 export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectMs: retryMs = 2000,
-  pollMs = 1000, reconcileMs = 15000, onLog = () => {}, onChannelsChanged = () => {} }) {
+  pollMs = 1000, reconcileMs = 15000, enableGroups = false, onLog = () => {}, onChannelsChanged = () => {} }) {
   let current;
   let started = false;
   let health;
@@ -105,9 +107,11 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
   async function listen(config, signal) {
     const active = new Set();
     const finished = new Set();
+    const roomTails = new Map();
     const request = (path, init = {}, read = res => res.json()) => retryCloud(async attempt =>
       read(await cloudFetch(config, path, { ...init, signal: attempt })), signal, retryMs);
 
+    const groups = enableGroups && createGroupReceiver({url:config.url,request,bridge,signal,onLog});
     let reconciling = false, timer;
     async function reconcile(account) {
       if (reconciling || signal.aborted || !bridge.pendingChannelMessages) return;
@@ -143,30 +147,47 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
     }
     signal.addEventListener("abort",()=>clearInterval(timer),{once:true});
 
-    async function handle(msg, key, account) {
+    async function handle(msg, key, account, room, dispatched) {
       const path = "/v1/channels/" + encodeURIComponent(msg.channel_id);
       const receipt = (state, reply) => request(path + "/messages/" + encodeURIComponent(msg.msg_id), {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, reply }),
       });
-      let outcome;
+      const human = room && msg.sender_type === "human";
+      let outcome, target, cursor;
       try {
         const binding = await request(path + "/threads");
-        if (binding.peer_account_id && binding.peer_account_id !== msg.sender_id) throw new Error("发送方与频道配对不符");
+        if (msg.sender_id !== account && binding.peer_account_id && binding.peer_account_id !== msg.sender_id) throw new Error("发送方与频道配对不符");
         const mine = binding.my_threads ?? [];
-        const targets = msg.target_thread_id ? mine.filter(t => t.thread_id === msg.target_thread_id) : mine;
+        const targets = !human && msg.target_thread_id ? mine.filter(t => t.thread_id === msg.target_thread_id) : mine;
         if (targets.length !== 1 || !targets[0]?.thread_id || !targets[0]?.harness) {
           throw new Error("频道未绑定唯一的本机目标会话");
         }
-        const { harness, thread_id: thread } = targets[0];
-        const files = await receiveFiles(msg, request, inboxDir, key, signal);
-        await receipt("files_ready");
+        target = targets[0];
+        const { harness, thread_id: thread } = target;
+        const { mode, wake } = human ? {mode:"chat",wake:true}
+          : deliveryPolicy({mode:msg.mode || "chat", wake:msg.wake, wait:false});
+        let prompt;
+        if (room && wake) {
+          cursor = channelCursor(config.url,account,msg.channel_id,target);
+          const since = cursor.read();
+          if (msg.seq <= since) return;
+          prompt = await packChannelHistory({message:msg,account,binding,target,since,request,cursor,
+            filesFor:row => receiveFiles(row,request,inboxDir,digest(JSON.stringify([config.url,account,row.channel_id,row.msg_id])),signal)});
+        } else {
+          const files = await receiveFiles(msg,request,inboxDir,key,signal);
+          prompt = (msg.body || "") + formatAttachmentsBlock(files);
+        }
+        if (!human) await receipt("files_ready");
         signal.throwIfAborted();
-        const { mode, wake } = deliveryPolicy({ mode: msg.mode || "chat", wake: msg.wake, wait: false });
         let turn = await bridge.sendMessage({
-          harness, thread, mode, wake, message: (msg.body || "") + formatAttachmentsBlock(files),
-          external_source: `@${msg.sender_id} (${msg.channel_id})`, idempotencyKey: "mesh-cloud:" + key, wait: false,
-        }, {hub_url:config.url,account_id:account,channel_id:msg.channel_id,msg_id:msg.msg_id});
+          harness, thread, mode, wake, message:prompt,
+          external_source: `@${msg.sender_id} (${msg.channel_id})`, idempotencyKey:"mesh-cloud:"+key, wait:false,
+        }, human ? undefined : {hub_url:config.url,account_id:account,channel_id:msg.channel_id,msg_id:msg.msg_id});
         const turnId = turn?.turn_id;
+        if (cursor && (turn?.status === "completed" || (turnId && pending.has(turn?.status)))) {
+          cursor.advance(msg.seq);
+        }
+        dispatched();
         while (wake && turnId && pending.has(turn?.status)) {
           await delay(pollMs, signal);
           turn = await bridge.getTurnStatus({ turnId, harness });
@@ -177,8 +198,16 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
       } catch (error) {
         signal.throwIfAborted();
         outcome = ["failed", error.message];
+      } finally {
+        dispatched();
       }
-      await receipt(...outcome);
+      if (human) {
+        const [state,reply] = outcome;
+        await request(path+"/messages/"+encodeURIComponent(msg.msg_id)+"/responses", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({state, body:reply || "（空回复）", ...(target ? {source_thread:{harness:target.harness,thread_id:target.thread_id}} : {})}),
+        });
+      } else await receipt(...outcome);
     }
 
     let backoff = retryMs;
@@ -193,7 +222,7 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
         clearInterval(timer);
         const catchUp = () => void reconcile(me).catch(e => { if (!signal.aborted) onLog("[cloud-sse] "+e.message); });
         // Poll while the stream is unavailable too; a reconnecting socket can miss a whole turn.
-        timer = setInterval(catchUp,reconcileMs).unref();
+        timer = setInterval(()=>{catchUp();if(groups)void groups.sync(me);},reconcileMs).unref();
         catchUp();
         const stream = await cloudFetch(config, "/v1/events", { headers: { Accept: "text/event-stream" }, signal });
         if (!stream.headers.get("content-type")?.includes("text/event-stream")) {
@@ -202,8 +231,12 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
         }
         signal.throwIfAborted();
         health = { connected: true, account_id: me, url: config.url, last_error: null };
+        if(groups)void groups.sync(me);
         for await (const event of events(stream.body)) {
           if (signal.aborted) return;
+          if (groups && ["group.invited","group.updated","group.dissolved","group.message"].includes(event.type)) {
+            onChannelsChanged("groups");void groups.sync(me);continue;
+          }
           if (["channel.invited", "channel.accepted", "channel.revoked"].includes(event.type)) {
             onChannelsChanged();
             continue;
@@ -217,16 +250,35 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
           if (event.type !== "channel.message") continue;
           const msg = event.payload;
           backoff = retryMs;
-          if (msg.channel_kind === "direct") continue;
-          if (!msg.msg_id || !msg.channel_id || !msg.sender_id || msg.sender_id === me ||
-              ["agent_done", "failed"].includes(msg.state)) continue;
+          if (msg.channel_kind === "direct" || msg.response_to || !msg.msg_id || !msg.channel_id ||
+              !msg.sender_id || ["agent_done","failed"].includes(msg.state)) continue;
+          const room = msg.channel_kind === "session";
+          if (room && !["agent","human"].includes(msg.sender_type)) continue;
+          // An untyped legacy notification could be a private human message.
+          if (!room && (msg.channel_kind || msg.sender_type === "human" ||
+              !msg.source_thread?.harness || !msg.source_thread?.thread_id)) continue;
+          if (room && msg.sender_type === "human") {
+            if (!addressesLocalAgent(msg,me)) continue;
+          } else if (msg.sender_id === me) continue;
           const key = digest(JSON.stringify([config.url, me, msg.channel_id, msg.msg_id]));
           if (active.has(key) || finished.has(key)) continue;
           active.add(key);
-          handle(msg, key, me).then(() => {
+          // Serialize history delivery, then let other requests proceed while the model answers.
+          const prior = room && roomTails.get(msg.channel_id);
+          const gate = Promise.withResolvers();
+          if (room) roomTails.set(msg.channel_id, gate.promise);
+          const run = (prior || Promise.resolve()).then(() => {
+            signal.throwIfAborted();
+            return handle(msg,key,me,room,gate.resolve);
+          });
+          void run.then(() => {
             finished.add(key);
             if (finished.size > 4096) finished.delete(finished.values().next().value);
-          }).catch(error => { if (!signal.aborted) onLog("[cloud-sse] receipt: " + error.message); }).finally(() => active.delete(key));
+          }).catch(error => { if (!signal.aborted) onLog("[cloud-sse] receipt: " + error.message); }).finally(() => {
+            active.delete(key);
+            gate.resolve();
+            if (roomTails.get(msg.channel_id) === gate.promise) roomTails.delete(msg.channel_id);
+          });
         }
       } catch (error) {
         if (signal.aborted) return;
