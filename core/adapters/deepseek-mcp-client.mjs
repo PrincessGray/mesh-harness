@@ -11,7 +11,7 @@ export function connectMesh({env=process.env,launch=spawn}={}){
   function start(){
     if(closed)throw Error("Mesh Harness 插件已关闭");
     const proc=launch(process.execPath,[server],{windowsHide:true,shell:false,stdio:["pipe","pipe","ignore"],
-      env:{...env,...(process.versions.electron?{ELECTRON_RUN_AS_NODE:"1"}:{})}});
+      env:{...env,MESH_DSH_NATIVE_TOOLS:"1",...(process.versions.electron?{ELECTRON_RUN_AS_NODE:"1"}:{})}});
     child=proc;const lines=createInterface({input:proc.stdout});
     function disconnected(error){
       if(child!==proc)return;

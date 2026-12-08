@@ -6,7 +6,7 @@ import os from "node:os";
 export const homeKey=home=>process.platform==="win32"?path.resolve(home).toLowerCase():path.resolve(home);
 export const ledgerPath=options=>path.join(options.stateDirectory||path.join(options.codexHome||process.env.CODEX_HOME||path.join(os.homedir(),".codex"),"codex-bridge"),"deepseek.sqlite");
 
-export function openLedger(file){
+export function openTurnLedger(file){
   mkdirSync(path.dirname(file),{recursive:true});
   const db=new DatabaseSync(file);
   db.exec(`PRAGMA busy_timeout=5000;
@@ -19,6 +19,11 @@ export function openLedger(file){
     CREATE INDEX IF NOT EXISTS dsh_queue ON turns(thread,status);`);
   const cols=db.prepare("PRAGMA table_info(turns)").all().map(c=>c.name);
   if(!cols.includes("approval_event"))db.exec("ALTER TABLE turns ADD COLUMN approval_event TEXT");
+  return db;
+}
+
+export function openLedger(file){
+  const db=openTurnLedger(file);
   db.exec(`CREATE TABLE IF NOT EXISTS live_deliveries(
     id TEXT PRIMARY KEY REFERENCES turns(id),home TEXT NOT NULL,owner TEXT,lease INTEGER NOT NULL DEFAULT 0,
     admitted INTEGER NOT NULL DEFAULT 0);

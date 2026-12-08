@@ -54,6 +54,8 @@
     "core/recorded-turns.mjs",
     "core/router.mjs",
     "core/turns.mjs",
+    "core/channel-turns.mjs",
+    "core/wait-turn.mjs",
     "icons/antigravity.svg",
     "icons/claude.svg",
     "icons/codex.svg",

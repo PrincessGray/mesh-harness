@@ -35,7 +35,7 @@ test("stdio MCP reads the actual port and delivers an authenticated tool call th
   let delivered = false;
   const server = createServer((req, res) => {
     if (req.url === "/health") return res.end(JSON.stringify({ service: "agent-mesh-hub" }));
-    delivered = req.url === "/api/turns/demo" && req.headers.authorization === "Bearer fixture";
+    delivered = req.url === "/api/mcp/turns/demo" && req.headers.authorization === "Bearer fixture";
     res.end(JSON.stringify({ turn_id: "demo", status: "completed" }));
   });
   const { port } = await bindMesh(server, 0);

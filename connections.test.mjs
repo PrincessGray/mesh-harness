@@ -107,9 +107,11 @@ test("channel timeline uses sender status and send time, the receiving Agent and
 });
 
 test("direct routing considers both invitation directions; new messages prefer a live channel, then an existing chat invitation", () => {
-  const c=(channel_id,status,initiator_id,channel_mode="chat",updated_at="2026-01-01")=>({channel_id,status,initiator_id,channel_mode,updated_at});
+  const c=(channel_id,status,initiator_id,channel_mode="chat",updated_at="2026-01-01")=>({channel_kind:"direct",channel_id,status,initiator_id,channel_mode,updated_at});
   const rows=[c("old","active","bob"),c("live","active","alice","task","2026-02-01"),c("in","pending","bob"),
     c("out","pending","alice"),c("task","pending","alice","task"),c("gone","expired","bob")];
+  rows.push({channel_id:"legacy",status:"active",updated_at:"2030-02-01"},
+    {channel_kind:"session",status:"pending",initiator_id:"bob",note:"Agent 专用"});
   const routes=directRoutes({connections:rows},"alice");
   assert.equal(routes.active.channel_id,"live");
   assert.deepEqual(routes.pending.map(c=>c.channel_id),["in","out","task"]);
@@ -119,7 +121,7 @@ test("direct routing considers both invitation directions; new messages prefer a
 });
 
 test("a first message waits for its own invitation and sends once across concurrent directory refreshes", async()=>{
-  const posts=[], target={channel_id:"wanted",peer_account_id:"bob",status:"pending"};
+  const posts=[], target={channel_kind:"direct",channel_id:"wanted",peer_account_id:"bob",status:"pending"};
   let invites=0, finish;
   const drafts=createDirectDrafts({invite:async()=>{invites++;return target;},changed:()=>{},
     send:async(id,text)=>{posts.push([id,text]);await new Promise(r=>finish=r);}});
@@ -135,7 +137,7 @@ test("a first message waits for its own invitation and sends once across concurr
 });
 
 test("existing incoming invitations are reused; rejection, send failure and account changes cannot resend a draft", async()=>{
-  const target={channel_id:"x",peer_account_id:"bob"};
+  const target={channel_kind:"direct",channel_id:"x",peer_account_id:"bob"};
   let calls=0;
   const drafts=createDirectDrafts({invite:()=>assert.fail("duplicate invite"),changed:()=>{},send:async()=>{calls++;throw Error("连接已断开");}});
   await drafts.queue("bob","first",target);
@@ -188,7 +190,9 @@ test("temporary direct chats lock until a channel is active; permanent contacts 
   const state=permanent=>directComposerState({permanent,active:directRoutes({connections},"alice",now).active});
   assert.deepEqual(state(false),{locked:true,sendDisabled:true,readOnly:false,placeholder:"连接恢复后可直连（临时联系人）"});
   assert.deepEqual(state(true),{locked:false,sendDisabled:false,readOnly:false,placeholder:"发送消息…"});
-  connections.push({status:"active",channel_mode:"cowork"});
+  connections.push({channel_kind:"session",status:"active",channel_mode:"cowork"});
+  assert.equal(state(false).locked,true);
+  connections.push({channel_kind:"direct",status:"active",channel_mode:"chat"});
   assert.deepEqual(state(false),state(true));
   assert.equal(state(false).sendDisabled,false);
   connections.pop();

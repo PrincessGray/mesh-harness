@@ -9,7 +9,7 @@ export const inject=["tools","sessionController","sessionQuery","workspaceRegist
 
 export function nativeTools(call){
   return TOOLS.map(({name,description,inputSchema})=>{
-    const source=name==="send_message"||name==="create_thread"?"source_harness":name==="create_handoff"?"from_harness":null;
+    const source=["send_message","create_thread","list_channels","list_threads","get_turn_status"].includes(name)?"source_harness":name==="create_handoff"?"from_harness":null;
     const properties={...inputSchema.properties};
     if(source){delete properties[source];delete properties.source_thread;}
     const dshName=name==="send_message"?"mesh_send_message":name;

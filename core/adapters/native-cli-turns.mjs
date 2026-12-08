@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { setTimeout as delay } from "node:timers/promises";
+import { waitForTurn } from "../wait-turn.mjs";
 import { ledgerPath, openLedger } from "./deepseek-ledger.mjs";
 import { deliverCli, invokeCli, isSessionId } from "./doubao-cli.mjs";
 import { deliverWorkBuddy, workBuddyCli, workBuddyId } from "./workbuddy-cli.mjs";
@@ -162,14 +162,7 @@ export function nativeCliTurns(options, harness, exe, profile) {
     return pollTurn(row.id, {wait, timeoutSec, onSubmitted});
   }
   async function pollTurn(id, {wait, timeoutSec, onSubmitted}) {
-    const deadline = Date.now() + Math.min(3600, Math.max(1, Number(timeoutSec) || 900)) * 1000;
-    for (;;) {
-      const turn = getTurnStatus({ turnId: id });
-      if (onSubmitted) { onSubmitted(turn); onSubmitted = null; }
-      if (!wait || !active.includes(turn.status)) return turn;
-      if (Date.now() >= deadline) return { ...turn, wait_timed_out: true };
-      await delay(options.pollMs ?? 250);
-    }
+    return waitForTurn(() => getTurnStatus({turnId:id}), {wait,timeoutSec,onSubmitted,pending:active,pollMs:options.pollMs});
   }
   return { root, create, send, getTurnStatus,
     pendingReturns() {

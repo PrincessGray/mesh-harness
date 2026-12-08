@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { forDisplay, formatMcpResult } from "../core/addresses.mjs";
 import { TOOLS } from "../mesh-tool-definitions.mjs";
 import { getCloudHubConfig, setCloudHubConfig, clearCloudHubConfig } from "../cloud/config.mjs";
-import { acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
+import { routedTurnStatus, channelScope, listAgentChannels, acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
 import { createPairHost } from "../cloud/pair.mjs";
 import { createGroups } from "../core/groups.mjs";
 import { createCloudSseReceiver } from "../cloud/sse.mjs";
@@ -32,6 +32,19 @@ function sendJson(res, status, data, raw = false) {
 }
 
 export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, server = http.createServer(), dataDir, resumePairs = false }) {
+  // HTTP MCP hosts without native identity can use a credential issued for one
+  // canonical session by the local administrator. The shared /mcp endpoint
+  // never treats an arbitrary tool argument as proof of identity.
+  const sessionKey = scope => crypto.createHmac("sha256",token).update("mesh-channel-session:v1:" + scope).digest("base64url");
+  function credentialCaller(key) {
+    if (!token || !key) return null;
+    const [encoded, signature, extra] = String(key).split(".");
+    if (!encoded || !signature || extra !== undefined) return null;
+    const expected = Buffer.from(sessionKey(encoded));
+    const actual = Buffer.from(signature);
+    if (actual.length !== expected.length || !crypto.timingSafeEqual(actual,expected)) return null;
+    try { return JSON.parse(Buffer.from(encoded,"base64url").toString("utf8")); } catch { return null; }
+  }
   let pairs, groups, identity;
   function knownUser() {
     const cfg = getCloudHubConfig();
@@ -74,7 +87,8 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
   server.on("request", async (req, res) => {
     try {
       const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
-      const pathname = url.pathname;
+      const agentApi = /^\/api\/mcp\/(channels|threads|send|turns(?:\/[^/]+)?)$/.exec(url.pathname);
+      const pathname = agentApi ? "/api/" + agentApi[1] : url.pathname;
       if(!["localhost","127.0.0.1","[::1]"].includes(url.hostname) || (req.headers.origin && req.headers.origin!==url.origin)||req.headers["sec-fetch-site"]==="cross-site")return sendJson(res,403,{error:"loopback origin required"});
 
       if (req.method === "GET" && ["/", "/ui", "/legacy", "/demo"].includes(pathname)) {
@@ -155,17 +169,18 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
           try {
             const name = rpc.params?.name;
             const args = rpc.params?.arguments || {};
+            const scope = channelScope(bridge,args,credentialCaller(req.headers.authorization?.replace(/^Bearer /,"")));
             let result;
-            if (name === "list_channels") result = await listChannels(args.include_expired);
-            else if (name === "list_threads") result = await listRoutedThreads(bridge, args.channel, args);
+            if (name === "list_channels") result = await listAgentChannels(scope,args.include_expired);
+            else if (name === "list_threads") result = await listRoutedThreads(bridge, args.channel, args, scope);
             else if (name === "create_thread") result = await bridge.createThread(args);
             else if (name === "read_thread") result = await bridge.readThread(args);
             else if (name === "send_message") {
               result = await routeMessage(args, (message) =>
-                bridge.sendMessage({ ...args, message, timeoutSec: args.timeout_sec, idempotencyKey: args.idempotency_key })
+                bridge.sendMessage({ ...args, message, timeoutSec: args.timeout_sec, idempotencyKey: args.idempotency_key }), scope, bridge
               );
             }
-            else if (name === "get_turn_status") result = bridge.getTurnStatus({ turnId: args.turn_id || null, harness: args.harness || null });
+            else if (name === "get_turn_status") result = await routedTurnStatus(bridge,{turnId:args.turn_id || null,harness:args.harness || null},scope);
             else if (name === "create_handoff") result = await bridge.createHandoff(args);
             else throw new Error(`未知工具: ${name}`);
             return sendRpc({
@@ -318,6 +333,22 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
       }
       if (pathname === "/api/channels/join" && req.method === "POST")
         return sendJson(res,200,await joinChannel(await readJsonBody(req)),true);
+      if (req.method === "POST" && pathname === "/api/mcp/session") {
+        if (!token) return sendJson(res,403,{error:"签发会话凭据需要本机管理员身份"});
+        const args = await readJsonBody(req);
+        const caller = await bridge.resolveEndpoint(args.source_harness,args.source_thread);
+        const encoded = Buffer.from(JSON.stringify({source_harness:caller.harness,source_thread:caller.thread})).toString("base64url");
+        return sendJson(res,201,{session_token:encoded + "." + sessionKey(encoded)},true);
+      }
+      function transportScope(args) {
+        if (!agentApi) return undefined;
+        let caller;
+        if (token && req.headers["x-mesh-native-source"]) {
+          try { caller = JSON.parse(Buffer.from(req.headers["x-mesh-native-source"],"base64url").toString("utf8")); } catch {}
+        } else caller = credentialCaller(req.headers["x-mesh-session-key"]);
+        return channelScope(bridge,args,caller);
+      }
+
       const invite = /^\/api\/channels\/(ch_[\w-]+)(?:\/(accept|reactivate|revoke))?$/.exec(pathname);
       if (invite && req.method === "POST" && invite[2] === "accept")
         return sendJson(res,200,await acceptChannel(invite[1],await readJsonBody(req)),true);
@@ -341,7 +372,8 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
 
       if (req.method === "GET" && pathname === "/api/channels") {
         const inc = url.searchParams.get("include_expired") === "1" || url.searchParams.get("include_expired") === "true";
-        return sendJson(res, 200, await listChannels(inc));
+        const scope = transportScope(Object.fromEntries(url.searchParams));
+        return sendJson(res, 200, scope ? await listAgentChannels(scope,inc) : await listChannels(inc));
       }
 
       if (req.method === "GET" && pathname === "/api/threads") {
@@ -352,7 +384,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
           limit: url.searchParams.get("limit") ?? undefined,
           offset: url.searchParams.get("offset") ?? undefined,
           include_internal: url.searchParams.get("include_internal") === "true",
-        });
+        }, transportScope(Object.fromEntries(url.searchParams)));
         return sendJson(res, 200, data);
       }
 
@@ -390,7 +422,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
             timeoutSec: body.timeout_sec ?? body.timeoutSec ?? 900,
             idempotencyKey: body.idempotency_key ?? body.idempotencyKey ?? null,
             cwd: body.cwd ?? null,
-          })
+          }), transportScope(body), bridge
         );
         return sendJson(res, 200, data);
       }
@@ -424,7 +456,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
       }
 
       if (req.method === "GET" && pathname === "/api/turns") {
-        return sendJson(res, 200, bridge.getTurnStatus({ harness: url.searchParams.get("harness") || null }));
+        return sendJson(res, 200, await routedTurnStatus(bridge,{harness:url.searchParams.get("harness") || null},transportScope(Object.fromEntries(url.searchParams))));
       }
 
       const turnMatch = pathname.match(/^\/api\/turns\/([^/]+)$/);
@@ -432,7 +464,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         return sendJson(
           res,
           200,
-          bridge.getTurnStatus({ turnId: decodeURIComponent(turnMatch[1]), harness: url.searchParams.get("harness") || null })
+          await routedTurnStatus(bridge,{turnId:decodeURIComponent(turnMatch[1]),harness:url.searchParams.get("harness") || null},transportScope(Object.fromEntries(url.searchParams)))
         );
       }
 

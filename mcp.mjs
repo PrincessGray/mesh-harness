@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { createAgentHub } from "./core/router.mjs";
+import { routedTurnStatus, channelScope } from "./cloud/routing.mjs";
 
 import {formatMcpResult,withRuntimeSource} from "./core/addresses.mjs";
 
@@ -40,7 +41,7 @@ function loadLocalToken() {
 import { meshUrl, readMeshRuntime, isMeshEndpoint } from "./runtime.mjs";
 const offline = process.env.AGENT_MESH_NO_REMOTE === "1" || process.env.CODEX_BRIDGE_NO_REMOTE === "1";
 
-async function tryRemoteCall(method, endpoint, body) {
+async function tryRemoteCall(method, endpoint, body, caller) {
   if (offline) return null;
   let baseUrl = meshUrl().replace(/\/+$/, "");
   const record = readMeshRuntime();
@@ -57,7 +58,7 @@ async function tryRemoteCall(method, endpoint, body) {
   // A cold CLI directory request or transcript export can take up to 90s each.
   const uri = new URL(endpoint, "http://localhost");
   const harness = body?.harness || uri.searchParams.get("harness");
-  if ((method === "GET" && uri.pathname.startsWith("/api/threads") && (!harness || harness === "doubao")) ||
+  if ((method === "GET" && (uri.pathname.startsWith("/api/threads") || uri.pathname === "/api/mcp/threads") && (!harness || harness === "doubao")) ||
       body?.harness === "doubao" || body?.source_harness === "doubao") timeoutMs = 200_000;
   if (body?.wait === true) {
     // Doubao creation verifies the directory before the response-wait clock
@@ -70,6 +71,8 @@ async function tryRemoteCall(method, endpoint, body) {
       method,
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(caller?.source_thread ? {"x-mesh-native-source":Buffer.from(JSON.stringify(caller)).toString("base64url")} : {}),
+        ...(process.env.AGENT_MESH_SESSION_TOKEN ? {"x-mesh-session-key":process.env.AGENT_MESH_SESSION_TOKEN} : {}),
         "Content-Type": "application/json",
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -96,18 +99,23 @@ async function dispatchTool(name, args = {}) {
     codex_turn_status: "get_turn_status",
   }[name] || name;
 
+  const caller = process.env.MESH_DSH_NATIVE_TOOLS === "1"
+    ? (args.source_harness === "deepseek" ? {source_harness:"deepseek",source_thread:args.source_thread} : null)
+    : withRuntimeSource({},"source_harness");
   if (alias === "list_channels") {
-    const qs = args.include_expired ? "?include_expired=1" : "";
-    const remote = await tryRemoteCall("GET", `/api/channels${qs}`);
+    const qs = new URLSearchParams();
+    if (args.include_expired) qs.set("include_expired","1");
+    for (const k of ["source_harness","source_thread"]) if (args[k]) qs.set(k,args[k]);
+    const remote = await tryRemoteCall("GET", `/api/mcp/channels?${qs}`, undefined, caller);
     if (remote) return remote;
     throw new Error("list_channels 需要本地 HTTP Hub 与云端配置");
   }
   if (alias === "list_threads") {
     const qs = new URLSearchParams();
-    for (const key of ["channel", "harness", "query", "limit", "offset", "include_internal"]) {
+    for (const key of ["channel", "harness", "query", "limit", "offset", "include_internal","source_harness","source_thread"]) {
       if (args[key] !== undefined) qs.set(key, String(args[key]));
     }
-    const remote = await tryRemoteCall("GET", `/api/threads?${qs.toString()}`);
+    const remote = await tryRemoteCall("GET", `/api/mcp/threads?${qs.toString()}`, undefined, caller);
     return remote ?? localHub.listThreads(args);
   }
   if (alias === "create_thread") {
@@ -126,7 +134,7 @@ async function dispatchTool(name, args = {}) {
   if (alias === "send_message") {
     args=withRuntimeSource(args,"source_harness");
     const policy = deliveryPolicy(args);
-    const remote = await tryRemoteCall("POST", "/api/send", { ...args, ...policy });
+    const remote = await tryRemoteCall("POST", "/api/mcp/send", { ...args, ...policy, wake_on_return: args.wake_on_return }, caller);
     return (
       remote ??
       localHub.sendMessage({
@@ -141,10 +149,11 @@ async function dispatchTool(name, args = {}) {
     );
   }
   if (alias === "get_turn_status") {
-    const qs = args.harness ? `?harness=${encodeURIComponent(args.harness)}` : "";
-    const endpoint = args.turn_id ? `/api/turns/${encodeURIComponent(String(args.turn_id))}${qs}` : `/api/turns${qs}`;
-    const remote = await tryRemoteCall("GET", endpoint);
-    return remote ?? localHub.getTurnStatus({ turnId: args.turn_id || null, harness: args.harness || null });
+    const qs = new URLSearchParams();
+    for (const k of ["harness","source_harness","source_thread"]) if (args[k]) qs.set(k,args[k]);
+    const path = args.turn_id ? "/api/mcp/turns/"+encodeURIComponent(String(args.turn_id)) : "/api/mcp/turns";
+    const remote = await tryRemoteCall("GET",path+(qs.size ? "?"+qs : ""),undefined,caller);
+    return remote ?? routedTurnStatus(localHub,{turnId:args.turn_id || null,harness:args.harness || null},channelScope(localHub,args,caller));
   }
   if (alias === "create_handoff") {
     args=withRuntimeSource(args,"from_harness");

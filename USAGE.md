@@ -160,3 +160,11 @@ Mesh Harness 已将云端实时连接（SSE）直接内置在本地 `4321` 服�
 npm test
 ```
 会执行全量离线回归测试（覆盖路由、归档过滤、忙时分支、附件拦截、云端 SSE、安装器等 80+ 用例）。
+
+### 跨账号频道权限
+
+直接连接仅供两人聊天。MCP 的 `list_channels`、远程 `list_threads` 和 `send_message` 只允许使用绑定到当前本机会话的会话连接。原生身份可自动识别；显式 `source_harness` 和 `source_thread` 支持标题或 ID，但须与宿主身份一致。
+
+共享 HTTP MCP 客户端没有原生会话身份时，本机管理员可用本机管理令牌向 `POST /api/mcp/session` 提交 `{source_harness,source_thread}`，将返回的 `session_token` 单独配置给该会话作为 `/mcp` 的 Bearer 凭据。stdio 客户端也可通过专属进程的 `AGENT_MESH_SESSION_TOKEN` 使用它。请勿把单会话凭据放入多个会话共用的配置。轮换本机管理令牌会使已签发的会话凭据失效。
+
+跨账号 MCP 投递会返回本机 `turn_id` 与云端 `msg_id`。异步 chat、task、cowork 的结果或错误自动回到原会话；handoff 默认静默。用 `get_turn_status` 查进度，或从原会话用 `reply_to` 沿同一频道续聊。`wait:true` 直接取结果；超时返回的轮次可继续查询，默认在结果到达时异步回流（`wake_on_return:false` 可关闭）。Hub 已受理但未拿到消息编号时会标记 `delivery_uncertain`，不会自动重发。

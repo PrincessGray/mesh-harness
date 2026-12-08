@@ -1,5 +1,9 @@
 import { SEND_MODES } from "./core/mesh-modes.mjs";
 const HARNESS_ENUM = ["codex", "antigravity", "deepseek", "workbuddy", "doubao"];
+const channelSource = {
+  source_harness:{type:"string",enum:HARNESS_ENUM,description:"当前调用会话的宿主；支持原生身份自动识别。"},
+  source_thread:{type:"string",description:"当前调用会话的标题或 ID，必须与宿主身份或会话凭据一致。"},
+};
 const returnInstruction = "绑定来源的异步派工默认回流唤醒。成功派出后立即结束当前轮次，严禁重复调研或用 sleep 轮询干等。";
 
 export const TOOLS = [
@@ -10,6 +14,7 @@ export const TOOLS = [
       type: "object",
       additionalProperties: false,
       properties: {
+        ...channelSource,
         channel: { type: "string", description: "可选：'self' 查自己本机；'ch_xxx' 查指定远程频道对方已授权会话白名单；省略则汇总本机与远程有权限会话。" },
         harness: { type: "string", enum: HARNESS_ENUM, description: "可选：目标 Harness（codex / antigravity / deepseek / workbuddy / doubao）；省略则汇总全部已检测端。" },
         query: { type: "string", description: "可选：搜索活跃会话标题；UUID 仅供消歧。" },
@@ -21,11 +26,12 @@ export const TOOLS = [
   },
   {
     name: "list_channels",
-    description: "列出当前已登录云端账号的所有跨机协作频道（默认仅返回有效未过期频道）。",
+    description: "列出绑定至当前调用会话的跨账号会话频道。直接连接仅供人际聊天。",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
+        ...channelSource,
         include_expired: { type: "boolean", description: "是否包含已过期或已吊销频道，默认 false。" },
       },
     },
@@ -61,7 +67,7 @@ export const TOOLS = [
         thread: { type: "string", description: "本机会话标题/UUID，或远程 1v1 频道 ID（ch_xxx）/ 远端授权标题。" },
         message: { type: "string", description: "要发送的完整消息内容。" },
         files: { type: "array", items: { type: "string" }, description: "可选：随消息发送的本地文件路径列表（自动拦截敏感文件；跨机发送自动打包附带）。" },
-        reply_to:{type:"string",description:"原路回问时填原投递 turn_id，服务自动交换两端，沿用原生会话。"},
+        reply_to:{type:"string",description:"原路回问时填原投递 turn_id，本机轮次交换两端；跨账号轮次沿原频道和目标续聊。"},
         source_harness:{type:"string",enum:HARNESS_ENUM,description:"发起宿主。首次投递须提供来源，或由单一原生身份绑定。"},
         source_thread:{type:"string",description:"发起会话的完整标题，遇重名等情况再用 UUID。"},
         mode: { type: "string", enum: SEND_MODES, description: "chat=简单对话(默认 wait=true), task=后台任务(默认 wait=false), cowork=异步协作(默认 wait=false), handoff=交接(默认静默)。" },
@@ -75,13 +81,14 @@ export const TOOLS = [
   },
   {
     name: "get_turn_status",
-    description: "查询后台任务/交接的实时状态（recorded=已静默投递 / queued / running / awaiting_approval / awaiting_input / completed）与最终回复；不传 turn_id 列出最近轮次。",
+    description: "查询后台任务/交接的实时状态（recorded=已静默投递 / queued / running / awaiting_approval / awaiting_input / completed）与最终回复；跨账号轮次也可查询 running / completed / failed 和回复；不传 turn_id 列出最近轮次。",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
+        ...channelSource,
         turn_id: { type: "string", description: "send_message 或 create_thread 返回的 turn_id（可选）。" },
-        harness: { type: "string", enum: HARNESS_ENUM, description: "可选：按 Harness 过滤。" },
+        harness: { type: "string", enum: [...HARNESS_ENUM,"channel"], description: "可选：按 Harness 过滤；channel 只看跨账号轮次。" },
       },
     },
   },

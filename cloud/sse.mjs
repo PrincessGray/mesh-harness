@@ -97,7 +97,7 @@ async function receiveFiles(msg, request, inboxDir, sourceKey, signal) {
 }
 
 export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectMs: retryMs = 2000,
-  pollMs = 1000, onLog = () => {}, onChannelsChanged = () => {} }) {
+  pollMs = 1000, reconcileMs = 15000, onLog = () => {}, onChannelsChanged = () => {} }) {
   let current;
   let started = false;
   let health;
@@ -108,7 +108,42 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
     const request = (path, init = {}, read = res => res.json()) => retryCloud(async attempt =>
       read(await cloudFetch(config, path, { ...init, signal: attempt })), signal, retryMs);
 
-    async function handle(msg, key) {
+    let reconciling = false, timer;
+    async function reconcile(account) {
+      if (reconciling || signal.aborted || !bridge.pendingChannelMessages) return;
+      reconciling = true;
+      try {
+        const byChannel = new Map();
+        for (const row of bridge.pendingChannelMessages(config.url,account)) {
+          if (!byChannel.has(row.channel_id)) byChannel.set(row.channel_id,new Map());
+          byChannel.get(row.channel_id).set(row.msg_id,row.seq);
+        }
+        for (const [id, pendingIds] of byChannel) {
+          try {
+            let cursor = 0;
+            while (pendingIds.size && !signal.aborted) {
+              // Modern receipts carry seq. Seek straight to the oldest outstanding
+              // one; older receipts without seq need forward pagination.
+              let first = Infinity;
+              for (const seq of pendingIds.values()) first = Math.min(first,seq ?? 0);
+              cursor = Math.max(cursor,first-1);
+              const path = "/v1/channels/"+encodeURIComponent(id)+"/messages?since="+cursor+"&limit=100";
+              const res = await cloudFetch(config,path,{signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
+              const page = await res.json();
+              for (const msg of page.messages || []) {
+                if (msg.channel_id === id && pendingIds.delete(msg.msg_id) && !signal.aborted)
+                  await bridge.syncChannelReceipt(config.url,account,msg);
+              }
+              if (!page.messages?.length || !(page.cursor > cursor)) break;
+              cursor = page.cursor;
+            }
+          } catch (e) { if (!signal.aborted) onLog("[cloud-sse] reconcile: "+e.message); }
+        }
+      } finally { reconciling=false; }
+    }
+    signal.addEventListener("abort",()=>clearInterval(timer),{once:true});
+
+    async function handle(msg, key, account) {
       const path = "/v1/channels/" + encodeURIComponent(msg.channel_id);
       const receipt = (state, reply) => request(path + "/messages/" + encodeURIComponent(msg.msg_id), {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, reply }),
@@ -130,7 +165,7 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
         let turn = await bridge.sendMessage({
           harness, thread, mode, wake, message: (msg.body || "") + formatAttachmentsBlock(files),
           external_source: `@${msg.sender_id} (${msg.channel_id})`, idempotencyKey: "mesh-cloud:" + key, wait: false,
-        });
+        }, {hub_url:config.url,account_id:account,channel_id:msg.channel_id,msg_id:msg.msg_id});
         const turnId = turn?.turn_id;
         while (wake && turnId && pending.has(turn?.status)) {
           await delay(pollMs, signal);
@@ -154,6 +189,12 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
         });
         const { account_id: me } = await identity.json();
         if (!me) throw new Error("无法确认云端账号");
+        signal.throwIfAborted();
+        clearInterval(timer);
+        const catchUp = () => void reconcile(me).catch(e => { if (!signal.aborted) onLog("[cloud-sse] "+e.message); });
+        // Poll while the stream is unavailable too; a reconnecting socket can miss a whole turn.
+        timer = setInterval(catchUp,reconcileMs).unref();
+        catchUp();
         const stream = await cloudFetch(config, "/v1/events", { headers: { Accept: "text/event-stream" }, signal });
         if (!stream.headers.get("content-type")?.includes("text/event-stream")) {
           await stream.body?.cancel();
@@ -167,15 +208,22 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
             onChannelsChanged();
             continue;
           }
+          if (event.type === "channel.message.updated") {
+            const msg = event.payload;
+            if (msg?.channel_kind !== "direct" && msg?.sender_id === me && ["agent_done","failed"].includes(msg.state))
+              await bridge.syncChannelReceipt?.(config.url,me,msg);
+            continue;
+          }
           if (event.type !== "channel.message") continue;
           const msg = event.payload;
           backoff = retryMs;
+          if (msg.channel_kind === "direct") continue;
           if (!msg.msg_id || !msg.channel_id || !msg.sender_id || msg.sender_id === me ||
               ["agent_done", "failed"].includes(msg.state)) continue;
           const key = digest(JSON.stringify([config.url, me, msg.channel_id, msg.msg_id]));
           if (active.has(key) || finished.has(key)) continue;
           active.add(key);
-          handle(msg, key).then(() => {
+          handle(msg, key, me).then(() => {
             finished.add(key);
             if (finished.size > 4096) finished.delete(finished.values().next().value);
           }).catch(error => { if (!signal.aborted) onLog("[cloud-sse] receipt: " + error.message); }).finally(() => active.delete(key));

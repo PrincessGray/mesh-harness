@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +32,10 @@ async function startMockCloudHub(t) {
     if (req.headers.authorization !== "Bearer cloud_secret") {
       return json(401, { error: "bad cloud token" });
     }
+    if (req.method === "GET" && req.url === "/v1/me") return json(200,{account_id:"alice"});
+    if (req.method === "GET" && req.url === "/health") return json(200,{service:"lightning-handoff-hub"});
+    if (req.method === "GET" && req.url === "/v1/channels/ch_direct") return json(200,{channel_id:"ch_direct",channel_kind:"direct"});
+    if (req.method === "GET" && req.url === "/v1/channels/ch_active_1") return json(200,{channel_id:"ch_active_1",channel_kind:"session"});
     if (req.method === "GET" && req.url === "/v1/channels/ch_old_2/bindings") {
       return json(200, {my_threads:[{thread_id:"mine",harness:"codex",title:"我的世界"}], threads:[{harness:"claude",title:"backend"}]});
     }
@@ -40,13 +48,14 @@ async function startMockCloudHub(t) {
         const inc = url.searchParams.get("include_expired") === "1";
         const channels = [
           { channel_id: "ch_active_1", status: "active", channel_mode: "chat", peer_account_id: "bob" },
-          ...(inc ? [{ channel_id: "ch_old_2", status: "expired", channel_mode: "task", peer_account_id: "carol" }] : []),
+          ...(inc ? [{channel_id:"ch_direct",status:"pending",channel_kind:"direct"},{ channel_id: "ch_old_2", status: "expired", channel_mode: "task", peer_account_id: "carol" }] : []),
         ];
         return json(200, { channels });
       }
       if (url.pathname === "/v1/channels/ch_active_1/threads") {
         return json(200, {
           channel_id: "ch_active_1",
+          my_threads:[{harness:"codex",thread_id:C_OLD}],
           threads: [{ thread_id: "peer_t1", harness: "codex", title: "Bob 后端联调", label: "Bob 后端联调" }],
         });
       }
@@ -121,10 +130,10 @@ async function setupEnv(t) {
     return { status: res.status, data: await res.json() };
   };
 
-  const mcp = async (method, params = {}) => {
+  const mcp = async (method, params = {}, credential) => {
     const res = await fetch(`${base}/mcp`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(credential ? {Authorization:"Bearer "+credential} : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });
     return { status: res.status, data: await res.json() };
@@ -187,7 +196,7 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
     await fs.rm(cloudDbDir, { recursive: true, force: true });
   });
 
-  const { api, mcp, deliveries } = await setupEnv(t);
+  const { api, mcp, deliveries, base } = await setupEnv(t);
 
   // 0. Configure cloud hub via SQLite-backed /api/cloud-config (no env vars!)
   const beforeCfg = await api("/api/cloud-config");
@@ -210,7 +219,41 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
 
   const chAllMcp = await mcp("tools/call", { name: "list_channels", arguments: { include_expired: true } });
   const chAll = JSON.parse(chAllMcp.data.result.content[0].text);
-  assert.equal(chAll.channels.length, 2);
+  assert.deepEqual(chAll.channels, []);
+  assert.match(chAll.hint,/source_thread/);
+  const credentials = async thread => (await api("/api/mcp/session",{method:"POST",body:JSON.stringify({source_harness:"codex",source_thread:thread})})).data.session_token;
+  const allowed = await credentials(C_OLD), other = await credentials(C_NEW);
+  // Real stdio MCP resolves its host identity independently of tool arguments.
+  // Even an accidentally inherited token from another session cannot override it.
+  const stdioList = async (native, args, key) => {
+    const child = spawn(process.execPath,[fileURLToPath(new URL("./mcp.mjs",import.meta.url))],{
+      env:{...process.env,AGENT_MESH_URL:base,AGENT_MESH_TOKEN:"test_local_token_12345678",AGENT_MESH_NO_REMOTE:"0",
+        CODEX_BRIDGE_NO_REMOTE:"0",MESH_DSH_NATIVE_TOOLS:"",CODEX_THREAD_ID:native,DSH_SESSION_ID:"",
+        ANTIGRAVITY_CONVERSATION_ID:"",AGENT_MESH_SESSION_TOKEN:key || ""},
+      windowsHide:true,stdio:["pipe","pipe","ignore"]
+    });
+    const lines = createInterface({input:child.stdout});
+    try {
+      const reply = once(lines,"line",{signal:AbortSignal.timeout(10000)});
+      child.stdin.write(JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"list_channels",arguments:args}})+"\n");
+      const [line] = await reply;
+      return JSON.parse(JSON.parse(line).result.content[0].text);
+    } finally { lines.close(); child.stdin.end();child.kill(); }
+  };
+  assert.deepEqual((await stdioList(C_OLD,{})).channels.map(c=>c.channel_id),["ch_active_1"]);
+  assert.deepEqual((await stdioList(C_NEW,{},allowed)).channels,[]);
+  const tool = async (name,args,token) => JSON.parse((await mcp("tools/call",{name,arguments:args},token)).data.result.content[0].text);
+  assert.equal((await api("/api/channels?include_expired=1")).data.channels.length,3);
+  assert.deepEqual((await tool("list_channels",{include_expired:true,source_harness:"codex",source_thread:"旧但有关联的会话"},allowed)).channels.map(c=>c.channel_id),["ch_active_1"]);
+  assert.deepEqual((await tool("list_channels",{source_harness:"codex",source_thread:C_OLD},other)).channels,[]);
+  assert.deepEqual((await tool("list_channels",{source_harness:"codex",source_thread:C_OLD})).channels,[]);
+  assert.deepEqual((await tool("list_channels",{},other)).channels,[]);
+  for (const [id,token,expected] of [["ch_active_1",other,/当前会话未绑定/],["ch_direct",allowed,/直接连接仅限人↔人使用/]]) {
+    const before=cloud.requests.filter(r=>r.method==="POST" && r.url.endsWith("/messages")).length;
+    assert.match((await tool("send_message",{thread:id,message:"拒绝",mode:"chat",external_source:"WebUI",source_harness:"codex",source_thread:C_OLD},token)).error,expected);
+    assert.match((await tool("list_threads",{channel:id},token)).error,expected);
+    assert.equal(cloud.requests.filter(r=>r.method==="POST" && r.url.endsWith("/messages")).length,before);
+  }
 
   // 2. list_threads(channel="self") returns only local threads (no remote_threads)
   const selfRes = await api("/api/threads?channel=self");
@@ -235,8 +278,15 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
   assert.deepEqual(cloud.requests.at(-1).body,invite);
   assert.equal((await api("/api/channels", {method:"POST",body:JSON.stringify({...invite,channel_mode:"invalid"})})).status,400);
 
+  const beforeDirect = cloud.requests.filter(r=>r.method==="POST" && r.url==="/v1/channels").length;
+  const unsupported = await api("/api/channels",{method:"POST",body:JSON.stringify({peer_account_id:"bob",channel_kind:"direct"})});
+  assert.equal(unsupported.status,400);
+  assert.match(unsupported.data.error,/升级/);
+  assert.equal(cloud.requests.filter(r=>r.method==="POST" && r.url==="/v1/channels").length,beforeDirect);
+
   // 4. list_threads() without channel returns local threads + aggregated remote_threads
-  const allRes = await mcp("tools/call", { name: "list_threads", arguments: {} });
+  assert.equal((await tool("list_threads",{})).remote_threads,undefined);
+  const allRes = await mcp("tools/call", { name: "list_threads", arguments: {} },allowed);
   const allPayload = JSON.parse(allRes.data.result.content[0].text);
   assert.ok(Array.isArray(allPayload.threads));
   assert.equal(allPayload.remote_threads.length, 1);
@@ -258,12 +308,16 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
   // 5b. MCP tools/call send_message using ch_xxx directly as thread
   const sentByChAsThread = await mcp("tools/call", {
     name: "send_message",
-    arguments: { thread: "ch_active_1", mode: "chat", message: "直接用 ch_xxx 当 thread" },
-  });
+    arguments: { thread: "ch_active_1", mode: "chat", wait:false, message: "直接用 ch_xxx 当 thread" },
+  },allowed);
   const chAsThreadData = JSON.parse(sentByChAsThread.data.result.content[0].text);
   assert.equal(chAsThreadData.ok, true);
   assert.equal(chAsThreadData.channel_id, "ch_active_1");
   assert.equal(chAsThreadData.target, "channel / ch_active_1");
+  assert.match(chAsThreadData.turn_id,/^cloud_/);
+  assert.equal(chAsThreadData.status,"running");
+  assert.equal((await tool("get_turn_status",{turn_id:chAsThreadData.turn_id},allowed)).status,"running");
+  assert.match((await tool("get_turn_status",{turn_id:chAsThreadData.turn_id},other)).error,/无权/);
 
   // 5c. send_message using remote thread title directly
   const sentByRemoteTitle = await api("/api/send", {

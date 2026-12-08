@@ -15,6 +15,7 @@ import { createDeepSeekAdapter } from "./adapters/deepseek.mjs";
 import { createWorkBuddyAdapter } from "./adapters/workbuddy.mjs";
 import { createDoubaoAdapter } from "./adapters/doubao.mjs";
 import { deliveryPolicy } from "./mesh-modes.mjs";
+import { createChannelTurns } from "./channel-turns.mjs";
 import { createRecordedTurns } from "./recorded-turns.mjs";
 
 const ALIASES = {
@@ -40,6 +41,7 @@ export function normalizeHarness(name) {
 
 export function createAgentHub(options = {}) {
   const recorded = createRecordedTurns(options);
+  const channels = createChannelTurns(options);
   const codex = options.codexBridge || createCodexBridge(options);
   const antigravity = options.antigravityAdapter || createAntigravityAdapter(options);
 
@@ -218,7 +220,39 @@ export function createAgentHub(options = {}) {
     return resolveRoute(turn.harness,turn.thread_id,source.harness,source.thread);
   }
 
-  async function sendMessage({harness,thread,source_harness,source_thread,external_source,reply_to,...request}={}) {
+  // Cloud transport authenticates the grant and supplies a one-shot publisher.
+  // No local Harness is asked to resolve or run the remote endpoint.
+  async function sendChannelTurn({hub,account,source,channelId,targetThreadId,request,post,fingerprint}) {
+    const policy = deliveryPolicy(request);
+    const from = await endpoint(source.harness,source.thread_id);
+    if (from.thread !== source.thread_id) throw Error("原会话身份已变更");
+    const to = {harness:"channel",thread:channelId,label:channelId,target_thread_id:targetThreadId ?? null};
+    const route = {from,to,hub_url:hub,account_id:account,wake_on_return:policy.wake_on_return,
+      ...(request.reply_to ? {reply_to:request.reply_to} : {})};
+    return channels.send({route,hub,account,message:request.message,policy,post,fingerprint,
+      key:request.idempotency_key ?? request.idempotencyKey, timeoutSec:request.timeout_sec ?? request.timeoutSec,
+      resumeOnTimeout:policy.wait && policy.wake && (request.wake_on_return ?? (policy.mode !== "handoff")),
+      onTerminal:() => void pumpReturns().catch(e=>console.error("[mesh return]",e.message))});
+  }
+
+  function cloudContext(turn) {
+    const route=turn?.route;
+    if (!route) return null;
+    if (turn.transport === "cloud_channel") return {owner:route.from,hub_url:route.hub_url,account_id:route.account_id,
+      channel_id:turn.channel_id,target_thread_id:route.to.target_thread_id};
+    if (route.channel_origin) return {...route.channel_origin, owner:route.to};
+    if (route.return_of?.startsWith("cloud_")) {
+      const original=channels.getTurnStatus({turnId:route.return_of});
+      if (!original) throw Error("找不到原跨账号轮次");
+      return cloudContext(original);
+    }
+    return null;
+  }
+  async function syncChannelReceipt(hub,account,msg) {
+    if (channels.apply(hub,account,msg)) await pumpReturns();
+  }
+
+  async function sendMessage({harness,thread,source_harness,source_thread,external_source,reply_to,...request}={}, channelOrigin) {
     Object.assign(request, deliveryPolicy(request));
     if(reply_to) {
       const original = getTurnStatus({turnId:reply_to});
@@ -241,7 +275,8 @@ export function createAgentHub(options = {}) {
     if (external_source && !source_harness && !source_thread) {
       const to = await endpoint(harness || "codex", thread);
       const extLabel = String(external_source).slice(0, 120);
-      return deliver({ from: { harness: "external", thread: extLabel, label: extLabel }, to }, request, false);
+      return deliver({ from: { harness: "external", thread: extLabel, label: extLabel }, to,
+        ...(channelOrigin ? {channel_origin:channelOrigin} : {}) }, request, false);
     }
     return deliver(await resolveRoute(source_harness,source_thread,harness||"codex",thread),request);
   }
@@ -252,8 +287,13 @@ export function createAgentHub(options = {}) {
     return {...turn,return_dispatch_status:turn.return_status,return_status:receipt?.status??turn.return_status};
   }
   function getTurnStatus({ turnId = null, harness = null } = {}) {
-    const h = normalizeHarness(harness);
+    const h = harness === "channel" ? harness : normalizeHarness(harness);
     if (turnId) {
+      if (turnId.startsWith("cloud_") || h === "channel") {
+        const turn = channels.getTurnStatus({turnId});
+        if (turn && (!h || h === "channel" || h === turn.source.harness)) return withReturn(turn);
+        throw Error(`Unknown turn_id: ${turnId}`);
+      }
       if (turnId.startsWith("recorded_")) {
         const turn = recorded.get(turnId);
         if (turn && (!h || h === turn.harness)) return turn;
@@ -271,6 +311,7 @@ export function createAgentHub(options = {}) {
       throw new Error(`Unknown turn_id: ${turnId}`);
     }
     const all = recorded.recent(h);
+    all.push(...channels.getTurnStatus({}).turns.filter(t=> !h || h === "channel" || h === t.source.harness));
     for (const adapter of Object.values(adapters)) {
       if (h && adapter.name !== h) continue;
       try {
@@ -333,12 +374,13 @@ export function createAgentHub(options = {}) {
     if(busy)return;
     busy=true;
     try {
-      for(const adapter of Object.values(adapters))for(const t of adapter.pendingReturns()){
+      for(const adapter of [...Object.values(adapters),channels])for(const t of adapter.pendingReturns()){
         if(t.status==="ambiguous"){adapter.markReturn(t.turn_id,{turn_id:null,status:"blocked"});continue;}
         const creating = t.mode === "create";
-        const abnormal=["aborted","failed"].includes(t.status) || (creating && t.status === "delivery_uncertain");
+        const remote = adapter === channels;
+        const abnormal=["aborted","failed"].includes(t.status) || ((creating || remote) && t.status === "delivery_uncertain");
         if(!abnormal && t.mode==="handoff" && !t.route?.wake_on_return){adapter.markReturn(t.turn_id,{turn_id:null,status:"blocked"});continue;}
-        if(!abnormal && !t.reply?.trim())continue;
+        if(!abnormal && !remote && !t.reply?.trim())continue;
         const cutoff=t.snapshot_cutoff;
         let provenance="";
         if(t.answered_by==="ephemeral_branch" && cutoff){
@@ -354,15 +396,17 @@ export function createAgentHub(options = {}) {
         try{
           // A creation receipt comes from the durable job. It can also report
           // a failure before the provider allocates a native session ID.
-          const route = creating ? {
+          const route = remote ? {
+            from:t.route.to, to:await endpoint(t.source.harness,t.source.thread),
+          } : creating ? {
             from:{harness:adapter.name, thread:t.thread_id || t.turn_id, label:t.title || "新建会话"},
             to:await endpoint(t.source.harness,t.source.thread),
           } : await reverseRoute({...t,harness:adapter.name});
-          if (creating && route.to.thread !== t.source.thread) throw Object.assign(Error("原会话身份已变更"),{code:"THREAD_UNAVAILABLE"});
+          if ((creating || remote) && route.to.thread !== t.source.thread) throw Object.assign(Error("原会话身份已变更"),{code:"THREAD_UNAVAILABLE"});
           // Route resolution yields; a different client may have replied while we were waiting.
           const current = adapter.getTurnStatus({turnId:t.turn_id});
           if (current?.return_status === "blocked" || current?.return_turn_id) continue;
-          const direct = newerDirectMessage(t, adapter.name, abnormal || creating);
+          const direct = newerDirectMessage(t, adapter.name, abnormal || creating || remote);
           if (direct) {
             adapter.markReturn(t.turn_id, {turn_id:direct.route?.reply_to ? direct.turn_id : null, status:"blocked"});
             continue;
@@ -378,6 +422,7 @@ export function createAgentHub(options = {}) {
   }
   return {
     pumpReturns,listHarnesses,createThread,resolveEndpoint:endpoint,
+    sendChannelTurn,cloudContext,syncChannelReceipt,pendingChannelMessages:channels.pendingMessages,
     listThreads,
     readThread,
     sendMessage,
@@ -388,6 +433,7 @@ export function createAgentHub(options = {}) {
     getHandoff: (id) => codex.getHandoff(id),
     close() {
       recorded.close();
+      channels.close();
       for (const a of Object.values(adapters)) a.close?.();
     },
   };

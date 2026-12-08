@@ -32,11 +32,12 @@ export function contactInitial(peer) {
 }
 
 export function directRoutes(person, accountId, now = Date.now()) {
-  const rows = [...person.connections].sort((a,b) =>
+  const rows = person.connections.filter(c => c.channel_kind === "direct").sort((a,b) =>
     (Date.parse(b.updated_at || b.created_at) || 0) - (Date.parse(a.updated_at || a.created_at) || 0));
   const pending = rows.filter(c => channelState(c, now) === "pending");
   const chats = pending.filter(c => (c.channel_mode || "chat") === "chat");
-  return {active:rows.find(c => channelState(c, now) === "active"),
+  const active = rows.find(c => channelState(c, now) === "active");
+  return {active, primary:active || pending[0] || rows[0],
     pending, invitation:chats.find(c => c.initiator_id === accountId) || chats[0]};
 }
 
@@ -97,6 +98,7 @@ export function createDirectDrafts({invite, send, changed}) {
       const channel = invitation || await invite(peer);
       if (!current(peer,entry)) return;
       if (!channel?.channel_id) throw new Error("未取得邀请编号");
+      if (channel.channel_kind !== "direct") throw new Error("需要独立的直接连接，请检查云端 Hub 版本");
       entry.channelId = channel.channel_id;
       entry.state = "waiting";
       changed(peer);
@@ -107,7 +109,7 @@ export function createDirectDrafts({invite, send, changed}) {
   async function sync(channels) {
     await Promise.all([...drafts].map(async ([peer,entry]) => {
       if (entry.state !== "waiting") return;
-      const channel = channels.find(c => c.channel_id === entry.channelId && c.peer_account_id === peer);
+      const channel = channels.find(c => c.channel_kind === "direct" && c.channel_id === entry.channelId && c.peer_account_id === peer);
       if (!channel) return;
       const state = channelState(channel);
       if (state === "pending") return;
@@ -143,7 +145,7 @@ export const sidebarChannelsKey = account => scopedKey("sidebar-channels", accou
 // execution state belong to their respective endpoints.
 const fields = (row, keys) => Object.fromEntries(keys.filter(k => k in row).map(k => [k, row[k]]));
 const threadFields = ["harness", "thread_id", "title", "updated_at"];
-const channelFields = ["channel_id", "initiator_id", "peer_id", "peer_account_id", "channel_mode", "status", "expires_at",
+const channelFields = ["channel_id", "channel_kind", "initiator_id", "peer_id", "peer_account_id", "channel_mode", "status", "expires_at",
   "created_at", "updated_at", "note", "my_threads_count", "peer_threads_count", "project_key", "allow_task"];
 const memberFields = ["member_id", "thread_id", "harness", "owner_user_id", "display_name", "handle", "status"];
 const prefix = "mesh-harness.sidebar.v1:";

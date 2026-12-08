@@ -62,7 +62,7 @@ function save(key, value) {
 const historyCache = createHistoryCache(localStorage);
 const outboxes = new Map();
 const directDrafts = createDirectDrafts({
-  invite:peer => api("/api/channels","POST",{peer_account_id:peer,channel_mode:"chat",ttl_sec:3600}),
+  invite:peer => api("/api/channels","POST",{peer_account_id:peer,channel_kind:"direct",channel_mode:"chat",ttl_sec:3600}),
   send:(id,message) => api("/api/send","POST",{thread:id,message,mode:"chat",
     external_source:"Mesh Harness",wait:false,wake_on_return:false}),
   changed:(peer,event,text) => {
@@ -500,7 +500,7 @@ function allContacts() {
   return contactDirectory(channels, archivedRows());
 }
 function contactChannels() {
-  return allContacts().flatMap(person => person.connections);
+  return allContacts().flatMap(person => person.connections).filter(c => (c.channel_kind ?? "session") === "session");
 }
 function expandPeerSection(peerId) {
   const permanent = readPermanentPeers(localStorage, account).has(peerId);
@@ -560,7 +560,7 @@ function renderConnections() {
   $("contactConnCount").textContent = items.length;
   const direct = named ? '<button type="button" class="conn-card direct-entry" data-direct-peer="'+esc(named)+
     '" aria-pressed="'+(view.kind==="direct")+'">直接连接</button>' : "";
-  $("contactConnList").innerHTML = direct + (!items.length ? empty("连接已全部归档，可在设置中恢复") : "") + items.map(c => {
+  $("contactConnList").innerHTML = direct + (!items.length ? empty(archivedRows().some(c => peerKey(c) === peer) ? "连接已全部归档，可在设置中恢复" : "暂无会话连接") : "") + items.map(c => {
     const pair = bindingPair(c, bindingEntry(c).detail);
     const current = c.channel_id === selected?.channel_id;
     const historical = isHistorical(c);
@@ -993,7 +993,7 @@ function renderChannelHeader(v) {
   let pending = [v.data];
   if (v.kind === "direct") {
     const routes = directRoutes(v.data,account.account_id);
-    const {text, title} = directSubtitle(routes.active ?? v.data.selected);
+    const {text, title} = directSubtitle(routes.primary);
     const subtitle = $("directSubtitle");
     subtitle.textContent = text;
     if (title) subtitle.title = title;
@@ -1029,7 +1029,7 @@ function mountInvitationCard(v,channel,actions,card) {
     '</strong><span>' + esc(channel.peer_account_id || "公开邀请") + ' · ' + esc(modeName(channel)) + '</span></div>' +
     '<div class="invite-actions">'+(incoming ? action("accept","接受邀请",true)+action("revoke","拒绝") :
       action("revoke","撤销邀请"))+'</div>'+
-    noteHtml(channel.note) + (incoming ? '<div class="binding-picker"'+(single ? ' id="incomingPicker"' : '')+'></div>' : '') +
+    noteHtml(channel.note) + (incoming && channel.channel_kind !== "direct" ? '<div class="binding-picker"'+(single ? ' id="incomingPicker"' : '')+'></div>' : '') +
     '<div class="invite-error" role="alert"></div>';
   const picker=card.querySelector(".binding-picker");
   const pick = picker ? bindPicker(v,picker) : () => null;
@@ -1612,12 +1612,17 @@ function paintDirectDraft(v) {
 
 async function selectView(kind, data) {
   if (kind === "peer") return openPeer(data.id);
+  if (kind === "contact" && data.channel_kind === "direct") {
+    const person = allContacts().find(p => p.connections.some(c => c.channel_id === data.channel_id));
+    if (person) return selectView("direct",person);
+    return showEmpty();
+  }
   const id =
     kind === "thread"
       ? keyOf(data)
       : kind === "group"
         ? data.room_id
-        : kind === "guest" ? data.guest_id : kind === "direct" ? data.peerId : data.channel_id;
+        : kind === "guest" ? data.guest_id : kind === "direct" ? data.id : data.channel_id;
   const isDirect=kind === "direct", isPerson=isDirect || kind === "contact";
   const activeId=isDirect ? directRoutes(data,account.account_id).active?.channel_id : undefined;
   const channelId=isDirect ? activeId : id;

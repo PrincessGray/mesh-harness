@@ -75,6 +75,10 @@ export function formatMcpResult(name, value, args = {}) {
     if (d.channel_id) {
       const out = { ok: d.ok !== false && !failed, channel_id: d.channel_id, status: d.status || "queued", target: `channel / ${d.channel_id}` };
       if (d.message_id) out.message_id = d.message_id;
+      if (d.turn_id) out.turn_id = d.turn_id;
+      if (d.msg_id) out.msg_id = d.msg_id;
+      if (d.reply != null) out.reply = d.reply;
+      if (d.wait_timed_out) out.wait_timed_out = true;
       if (d.error) out.error = d.error;
       return out;
     }

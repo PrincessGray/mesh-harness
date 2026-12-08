@@ -82,6 +82,7 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
     sseRes.write("data: "+JSON.stringify({type,payload:{channel_id:"ch_1"}})+"\n\n");
   // 1. Self echo event should be ignored
   sseRes.write(`data: ${JSON.stringify({ type: "channel.message", payload: { msg_id: "m_self", channel_id: "ch_1", sender_id: "alice", body: "my own msg" } })}\n\n`);
+  sseRes.write("data: "+JSON.stringify({type:"channel.message",payload:{channel_kind:"direct",msg_id:"direct",channel_id:"ch_1",sender_id:"kevin",body:"私人消息"}})+"\n\n");
   // 2. Peer event with attachment should save file, wake local thread, and patch files_ready + agent_done
   sseRes.write(
     `data: ${JSON.stringify({

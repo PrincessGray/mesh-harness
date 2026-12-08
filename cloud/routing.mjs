@@ -1,3 +1,4 @@
+import { normalizeHarness } from "../core/router.mjs";
 import { deliveryPolicy } from "../core/mesh-modes.mjs";
 import { getCloudHubConfig } from "./config.mjs";
 import { prepareOutgoingFiles, prepareBrowserFiles, saveIncomingAttachments, formatAttachmentsBlock } from "./attachments.mjs";
@@ -18,18 +19,18 @@ async function callCloudHub(pathname, { method = "GET", body = null } = {}, cfg 
   return data;
 }
 
-export function listChannels(includeExpired = false) {
-  return callCloudHub(includeExpired ? "/v1/channels?include_expired=1" : "/v1/channels");
+export function listChannels(includeExpired = false, cfg = getCloudHubConfig()) {
+  return callCloudHub(includeExpired ? "/v1/channels?include_expired=1" : "/v1/channels", {}, cfg);
 }
 
-export async function channelBindings(id) {
+export async function channelBindings(id, cfg = getCloudHubConfig()) {
   const path = "/v1/channels/" + encodeURIComponent(id);
   try {
-    return await callCloudHub(path + "/bindings");
+    return await callCloudHub(path + "/bindings", {}, cfg);
   } catch (err) {
     if (err.status !== 404) throw err;
     // Older Hubs expose both bindings while the channel is active.
-    return callCloudHub(path + "/threads");
+    return callCloudHub(path + "/threads", {}, cfg);
   }
 }
 
@@ -48,17 +49,27 @@ export function setChannelThreads(id, threads) {
   });
 }
 
-export function createChannelInvite({peer_account_id, channel_mode = "chat", project_key, allow_task, threads = [], ttl_sec, note}) {
+export async function createChannelInvite({peer_account_id, channel_kind, channel_mode = "chat", project_key, allow_task, threads = [], ttl_sec, note}) {
   if (peer_account_id != null && typeof peer_account_id !== "string") throw Error("无效的对方账号");
   if (!["chat","task","cowork","handoff"].includes(channel_mode)) throw Error("无效的频道模式");
   if (ttl_sec !== undefined && (!Number.isSafeInteger(ttl_sec) || ttl_sec < 0)) throw Error("无效的频道有效期");
   if (allow_task !== undefined && typeof allow_task !== "boolean") throw Error("无效的任务授权");
   const peer = peer_account_id?.trim();
-  return callCloudHub("/v1/channels", {method:"POST", body:{
+  if (channel_kind !== undefined && !["direct","session"].includes(channel_kind)) throw Error("无效的频道类型");
+  const cfg = getCloudHubConfig();
+  // Older Hubs silently ignore channel_kind on creation and create a session invite.
+  if (channel_kind === "direct") {
+    const capabilities = await callCloudHub("/health",{},cfg);
+    if (!capabilities.channel_kinds?.includes("direct")) throw Error("云端 Hub 尚不支持独立直接连接，请先升级");
+  }
+  const result = await callCloudHub("/v1/channels", {method:"POST", body:{
+    channel_kind,
     ...(peer ? {peer_account_id:peer} : {generate_invite_token:true}),
     channel_mode, project_key, allow_task:allow_task ?? ["task","cowork"].includes(channel_mode),
     threads:grantList(threads), ttl_seconds:ttl_sec, note,
-  }});
+  }},cfg);
+  if (channel_kind === "direct" && result.channel_kind !== "direct") throw Error("云端 Hub 尚不支持独立直接连接，请先升级");
+  return result;
 }
 
 export async function cloudIdentity(config = getCloudHubConfig()) {
@@ -73,28 +84,79 @@ export function channelMessages(id, since, limit) {
   return callCloudHub("/v1/channels/" + encodeURIComponent(id) + "/messages?" + params);
 }
 
-function listChannelThreads(channel) {
-  return callCloudHub(`/v1/channels/${encodeURIComponent(channel)}/threads`);
+function listChannelThreads(channel, cfg = getCloudHubConfig()) {
+  return callCloudHub(`/v1/channels/${encodeURIComponent(channel)}/threads`, {}, cfg);
 }
 
-export async function listRoutedThreads(bridge, channel, options) {
+const identityHint = "请提供 source_harness 与 source_thread，并通过当前宿主的原生会话身份或会话凭据验证来源";
+const forbidden = message => Object.assign(new Error(message), {status:403});
+
+// Only transport-provided identity can establish the principal. A tool argument
+// may select the same session by title, but cannot select another principal.
+export function channelScope(bridge, args, caller) {
+  let resolving;
+  async function resolve() {
+    if (!caller?.source_thread || !caller.source_harness) return null;
+    const native = await bridge.resolveEndpoint(caller.source_harness, caller.source_thread);
+    if (!native?.thread || !native.harness) return null;
+    if ((args.source_thread && args.source_thread !== caller.source_thread) ||
+        (args.source_harness && args.source_harness !== caller.source_harness)) {
+      const claimed = await bridge.resolveEndpoint(args.source_harness || native.harness, args.source_thread || native.thread);
+      if (claimed.thread !== native.thread || claimed.harness !== native.harness) return null;
+    }
+    return {harness:native.harness, thread_id:native.thread};
+  }
+  return () => resolving ??= resolve().catch(() => null);
+}
+const isSession = row => (row.channel_kind ?? "session") === "session";
+function matchGrant(my_threads, source) {
+  if (!source) return false;
+  return my_threads?.find(t => {
+    if (t.thread_id !== source.thread_id) return false;
+    try { return normalizeHarness(t.harness) === source.harness; } catch { return false; }
+  });
+}
+export async function listAgentChannels(scope, includeExpired = false, cfg = getCloudHubConfig()) {
+  const source = await scope();
+  if (!source) return {channels:[], hint:identityHint};
+  const data = await listChannels(includeExpired, cfg);
+  const sessions = data.channels.filter(isSession);
+  const allowed = await Promise.all(sessions.map(async c => matchGrant((await channelBindings(c.channel_id,cfg)).my_threads,source)));
+  return {channels:sessions.filter((_, i) => allowed[i])};
+}
+async function authorizeChannel(id, scope, cfg, active = false) {
+  const data = await callCloudHub("/v1/channels/" + encodeURIComponent(id), {}, cfg);
+  if (data.channel_kind === "direct") throw forbidden("直接连接仅限人↔人使用，不向 Agent 开放");
+  const source = await scope();
+  const bindings = source && isSession(data) && (active ? await listChannelThreads(id,cfg) : await channelBindings(id,cfg));
+  const grant = bindings && matchGrant(bindings.my_threads,source);
+  if (!grant)
+    throw forbidden(`当前会话未绑定到频道 ${id}，无权向该频道发送消息` + (source ? "" : "；" + identityHint));
+  return {source:{harness:grant.harness, thread_id:grant.thread_id}, peers:bindings.threads || []};
+}
+
+export async function listRoutedThreads(bridge, channel, options, scope) {
+  const cfg = getCloudHubConfig();
   const name = String(channel || "").trim();
-  if (name && name !== "self") return listChannelThreads(name);
+  if (name && name !== "self") {
+    if (scope) await authorizeChannel(name,scope,cfg);
+    return listChannelThreads(name,cfg);
+  }
   const local = await bridge.listThreads(options);
   if (name === "self") return local;
-  const remote = await fetchAllRemoteAuthorizedThreads();
+  const remote = await fetchAllRemoteAuthorizedThreads(scope,cfg);
   return remote.length ? { ...local, remote_threads: remote } : local;
 }
 
-async function fetchAllRemoteAuthorizedThreads() {
-  if (!getCloudHubConfig()) return [];
+async function fetchAllRemoteAuthorizedThreads(scope, cfg) {
+  if (!cfg) return [];
   try {
-    const chRes = await listChannels();
-    const active = (chRes.channels || []).filter((c) => c.status === "active");
+    const chRes = scope ? await listAgentChannels(scope,false,cfg) : await listChannels(false,cfg);
+    const active = (chRes.channels || []).filter((c) => c.status === "active" && isSession(c));
     const results = await Promise.all(
       active.map(async (ch) => {
         try {
-          const tRes = await listChannelThreads(ch.channel_id);
+          const tRes = await listChannelThreads(ch.channel_id,cfg);
           return (tRes.threads || []).map((t) => ({
             ...t,
             channel_id: ch.channel_id,
@@ -135,22 +197,60 @@ async function cloudMessageFiles(paths, attachments, cfg) {
   return { files: items.map(({ name, sha256, size }) => ({ rel_path: name, sha256, size })) };
 }
 
-export async function routeMessage(args, sendLocal) {
+export async function routedTurnStatus(bridge, options, scope) {
+  const result = bridge.getTurnStatus(options);
+  if (!scope || !bridge.cloudContext) return result;
+  const rows = result.turns || [result];
+  const contexts = rows.map(turn => bridge.cloudContext(turn));
+  if (!contexts.some(Boolean)) return result;
+  const caller = await scope();
+  const visible = rows.filter((_,i) => !contexts[i] || (caller?.harness === contexts[i].owner.harness &&
+    caller?.thread_id === contexts[i].owner.thread));
+  if (result.turns) return {...result,turns:visible};
+  if (!visible.length) throw forbidden("当前会话无权查看该跨账号轮次");
+  return result;
+}
+
+export async function routeMessage(args, sendLocal, scope, bridge) {
+  const cfg = getCloudHubConfig();
   const threadRef = String(args.thread || "").trim();
-  const sendRemote = async (channelId, targetThreadId) => {
+  const sendRemote = async (channelId, targetThreadId, continuation) => {
     const { mode, wake } = deliveryPolicy({ ...args, mode: args.mode || "chat" });
-    const cfg = getCloudHubConfig();
+    const grant = scope ? await authorizeChannel(channelId,scope,cfg,true) : null;
+    const source = grant?.source;
+    if (!targetThreadId && grant?.peers.length === 1) targetThreadId = grant.peers[0].thread_id ?? null;
+    const account = source && await cloudIdentity(cfg);
+    if (continuation && (continuation.hub_url !== cfg.url || continuation.account_id !== account))
+      throw forbidden("当前云端账号与原投递不一致");
     const files = await cloudMessageFiles(args.files, args.attachments, cfg);
-    return callCloudHub(`/v1/channels/${encodeURIComponent(channelId)}/messages`, {
+    const post = () => callCloudHub(`/v1/channels/${encodeURIComponent(channelId)}/messages`, {
       method: "POST",
       body: {
         mode, wake,
+        ...(source ? {source_thread:source} : {}),
         target_thread_id: targetThreadId,
         body: args.message,
         ...files,
       },
     }, cfg);
+    if (!source) return post(); // Human dashboard chats have no originating Agent turn.
+    return bridge.sendChannelTurn({hub:cfg.url,account,source,channelId,targetThreadId,
+      request:{...args,mode},post,fingerprint:[...(files.files || []).map(f=>[f.rel_path,f.sha256]),
+        ...(files.attachments || []).map(f=>[f.name,f.sha256])]});
   };
+  if (args.reply_to && bridge?.cloudContext) {
+    const prior = bridge.getTurnStatus({turnId:args.reply_to});
+    const context = bridge.cloudContext(prior);
+    if (context) {
+      const caller = await scope?.();
+      if (!caller || caller.harness !== context.owner.harness || caller.thread_id !== context.owner.thread)
+        throw forbidden("仅原本机会话可续聊该跨账号轮次");
+      if (threadRef && threadRef !== context.channel_id && threadRef !== context.target_thread_id)
+        throw Error("指定目标与原跨账号频道不符");
+      return sendRemote(context.channel_id,context.target_thread_id ?? null,context);
+    }
+    if (/^ch_/.test(threadRef)) throw Error("指定频道与原本机轮次不符");
+  }
   if (/^ch_[a-zA-Z0-9_-]+$/.test(threadRef)) {
     return sendRemote(threadRef, null);
   }
@@ -168,7 +268,7 @@ export async function routeMessage(args, sendLocal) {
     if (!threadRef || !getCloudHubConfig() || (err?.code !== "THREAD_UNAVAILABLE" && !/找不到该活跃会话|需要来源/.test(err?.message || ""))) {
       throw err;
     }
-    const remote = await fetchAllRemoteAuthorizedThreads();
+    const remote = await fetchAllRemoteAuthorizedThreads(scope,cfg);
     const hits = remote.filter((t) => t.channel_id === threadRef || t.thread_id === threadRef || t.title === threadRef || t.label === threadRef);
     if (hits.length === 1) {
       return sendRemote(hits[0].channel_id, hits[0].thread_id || null);

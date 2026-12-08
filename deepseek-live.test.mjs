@@ -142,6 +142,14 @@ test("DSH exposes the shared MCP tools, binds the caller, and uses the real stdi
   const env={...process.env,CODEX_HOME:f.codexHome,DSH_HOME:f.dshHome,AGY_BRAIN_DIR:f.brainDir,CODEX_BRIDGE_NO_REMOTE:"1",AGENT_MESH_NO_REMOTE:"1"};
   const client=connectMesh({env});try{
   const tools=nativeTools(client.call);
+  const captured = [];
+  const directoryTools = nativeTools((name,args)=>{captured.push(args);return {};});
+  for (const name of ["list_channels","list_threads"]) {
+    const tool = directoryTools.find(item=>item.name === name);
+    assert.equal(tool.parameters.properties.source_thread,undefined);
+    await tool.execute({source_harness:"codex",source_thread:"another"},{agent:{session:{id:f.id}}});
+    assert.deepEqual(captured.at(-1),{source_harness:"deepseek",source_thread:f.id});
+  }
   const nativeNames=tools.map(tool=>tool.name);
   assert.ok(!nativeNames.includes("send_message"),"leave the built-in DSH subagent tool name available");
   assert.deepEqual(nativeNames,TOOLS.map(tool=>tool.name==="send_message"?"mesh_send_message":tool.name));
