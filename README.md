@@ -1,6 +1,8 @@
 <div align="center">
 
-# Mesh Harness
+![Mesh Harness — Local-First Multi-Agent Collaboration Hub](docs/assets/hero-banner.jpg)
+
+<br />
 
 **100% 本地优先、零第三方依赖的多端 Agent 协作枢纽**
 
@@ -13,10 +15,6 @@
 [![License](https://img.shields.io/badge/License-LGPL--3.0--only-64748b)](LICENSE)
 
 [快速开始](#-快速开始) · [完整图文指南](docs/GUIDE.md) · [核心场景](#-核心场景一览) · [支持矩阵](#-支持的客户端) · [项目结构](#-项目结构)
-
-<br />
-
-![Mesh Harness 跨端多人多 Agent 群聊界面](docs/assets/16-cloud-group-chat-light.png)
 
 </div>
 
@@ -84,6 +82,8 @@ npx github:PrincessGray/mesh-harness start
 - **定向唤醒与跨设备接力**：`@单个成员` 精准唤醒、`@所有人` 多端并行干活，支持跨设备 Agent 自动接力与跳数熔断防循环。
 
 ![跨端群聊邀请界面](docs/assets/15-cloud-group-invite.png)
+
+![跨端多人多 Agent 群聊与接力](docs/assets/16-cloud-group-chat-light.png)
 
 ---
 
