@@ -1,4 +1,4 @@
-import { createDirectDrafts, directRoutes, directSubtitle, directComposerState, contactInitial, channelPlaceholder, channelStatus, invitationActions, parseJoinText, createHistoryCache, messageSeq, reconcileOutgoing, runningTurn, thinkingState, archiveChannel, archiveKey, bindingPair, channelState, contactDirectory, createSidebarCache, mentionInsertion, channelAgentMembers, channelMessageParts, requestReactivation, isHistorical, readArchive, readPermanentPeers, restoreChannels, setPeerPermanent, sidebarChannelsKey } from "./connections.mjs";
+import { createDirectDrafts, directRoutes, directSubtitle, directComposerState, contactInitial, channelPlaceholder, channelStatus, invitationActions, parseJoinText, createHistoryCache, messageSeq, reconcileOutgoing, runningTurn, thinkingState, bindingPair, channelState, contactDirectory, createSidebarCache, mentionInsertion, channelAgentMembers, channelMessageParts, requestReactivation, isHistorical, readPermanentPeers, setPeerPermanent, sidebarChannelsKey } from "./connections.mjs";
 
 import { displayMessage, escapeHtml as esc, groupMentions, renderMarkdown } from "./markdown.mjs";
 
@@ -133,7 +133,6 @@ function openDialog(title, html) {
   focusBefore = document.activeElement;
   $("dialogTitle").textContent = title;
   $("dialogError").textContent = "";
-  $("dialogBody").onclick = null;
   $("dialogBody").innerHTML = html;
   $("overlay").classList.add("open");
   $("closeDialog").focus();
@@ -506,9 +505,8 @@ const connectionDate = new Intl.DateTimeFormat("zh-CN", {
 });
 const bindingDetails = new Map();
 const inviting = new Set();
-const archivedRows = () => readArchive(localStorage, account);
 function allContacts() {
-  return contactDirectory(channels, archivedRows());
+  return contactDirectory(channels);
 }
 function contactChannels() {
   return allContacts().flatMap(person => person.connections).filter(c => (c.channel_kind ?? "session") === "session");
@@ -571,10 +569,11 @@ function renderConnections() {
   $("contactConnCount").textContent = items.length;
   const direct = named ? '<button type="button" class="conn-card direct-entry" data-direct-peer="'+esc(named)+
     '" aria-pressed="'+(view.kind==="direct")+'">直接连接</button>' : "";
-  $("contactConnList").innerHTML = direct + (!items.length ? empty(archivedRows().some(c => peerKey(c) === peer) ? "连接已全部归档，可在设置中恢复" : "暂无会话连接") : "") + items.map(c => {
+  $("contactConnList").innerHTML = direct + (!items.length ? empty("暂无会话连接") : "") + items.map(c => {
     const pair = bindingPair(c, bindingEntry(c).detail);
     const current = c.channel_id === selected?.channel_id;
     const historical = isHistorical(c);
+    const status = channelStatus(c, account.account_id);
     const date = dateLabel(c);
     const tip = pair.mine + " ⇄ " + pair.theirs;
     if (current && $("connectionSubtitle")) {
@@ -583,13 +582,13 @@ function renderConnections() {
       $("connectionSubtitle").title = tip;
     }
     const actionButtons = historical
-      ? '<div class="conn-tools"><button data-action="invite" title="重新激活" aria-label="重新激活"' +
-        (inviting.has(c.channel_id) ? " disabled" : "") + '><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6a5 5 0 1 1 0 5M3 2v4h4"/></svg></button><button data-action="archive" title="归档" aria-label="归档"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v3H2zM3.5 6v7h9V6M6 8.5h4"/></svg></button></div>' : "";
+      ? '<div class="conn-tools"><button data-action="reactivate" title="重新激活" aria-label="重新激活"' +
+        (inviting.has(c.channel_id) ? " disabled" : "") + '><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6a5 5 0 1 1 0 5M3 2v4h4"/></svg></button></div>' : "";
     return '<div class="connection' + (historical ? " historical" : "") + '" data-channel="' + esc(c.channel_id) + '">' +
       '<button class="conn-card" type="button" aria-pressed="' + current + '" title="' + esc(tip) + '">' +
-      '<span class="binding-line"><i class="state-dot ' + esc(channelState(c)) + '"></i><strong>' + esc(pair.mine) + '</strong></span>' +
+      '<span class="binding-line"><i class="state-dot ' + esc(status.tone) + '"></i><strong>' + esc(pair.mine) + '</strong></span>' +
       '<span class="binding-line peer"><span aria-hidden="true">⇄</span><span>' + esc(pair.theirs) + '</span></span>' +
-      noteHtml(c.note) + '<span class="conn-meta"><span class="mode-tag">' + esc(modeName(c)) + '</span>' + statusHtml(channelStatus(c,account.account_id)) + (date ? " · " + esc(date) : "") +
+      noteHtml(c.note) + '<span class="conn-meta"><span class="mode-tag">' + esc(modeName(c)) + '</span>' + statusHtml(status) + (date ? " · " + esc(date) : "") +
       '</span></button>' + actionButtons + '</div>';
   }).join("");
 }
@@ -621,62 +620,19 @@ on("contactConnList", "click", async e => {
   const card = e.target.closest("[data-channel]");
   const c = card && contactChannels().find(c => c.channel_id === card.dataset.channel);
   if (!c) return;
-  const action = e.target.closest("[data-action]")?.dataset.action;
-  if (!action) return selectView("contact", c);
-  const version = accountVersion;
-  if (action === "invite") return reactivateConnection(c);
-  const entry = bindingEntry(c);
-  await entry.ready;
-  if (version !== accountVersion) return;
-  const pair = bindingPair(c, entry.detail);
-  archiveChannel(localStorage, account, {channel_id:c.channel_id, peer:c.peer_account_id, ...pair, mode:modeName(c), date:dateLabel(c)});
-  if (view?.kind === "contact" && view.id === c.channel_id) {
-    const next = contactChannels().find(row => peerKey(c) === peerKey(row));
-    if (next) await selectView("contact", next);
-    else await selectView("peer", {id:peerKey(c)});
-  }
-  paintLists();
-  notify("连接已归档");
+  if (e.target.closest('[data-action="reactivate"]')) return reactivateConnection(c);
+  return selectView("contact", c);
 });
 
 function showSettings(cloudOpen = false) {
-  const rows = account.configured ? archivedRows() : [];
-  const restoreAll = rows.length > 1 ? '<button class="btn" data-restore-all>全部恢复</button>' : "";
-  const archive = '<div class="archive-heading"><h3>已归档连接</h3>' + restoreAll + '</div>' +
-    (rows.length ? rows.map(row => '<div class="archive-item"><div><strong>' + esc(row.peer || "联系人") +
-      '</strong><span>' + esc(row.mine + " ⇄ " + row.theirs) + '</span><small>' + esc([row.mode, row.date].filter(Boolean).join(" · ")) +
-      '</small></div><button class="btn" data-restore="' + esc(row.channel_id) + '">恢复</button></div>').join("") : empty("暂无已归档连接"));
   openDialog("设置", '<div class="settings-row"><span>外观</span>' + button("settingsTheme", "") + '</div>' +
     '<details class="cloud-settings"' + (cloudOpen === true ? " open" : "") + '><summary>自托管云端协作（可选）</summary>' +
-    button("settingsJoin","输入口令加入") + accountForm() + (account.configured ? archive : "") + '</details>');
+    button("settingsJoin","输入口令加入") + accountForm() + '</details>');
   const themeLabel = () => { $("settingsTheme").textContent = document.documentElement.dataset.theme === "dark" ? "切换到浅色" : "切换到深色"; };
   themeLabel();
   on("settingsTheme","click", () => { $("themeBtn").click(); themeLabel(); });
   bindAccountForm();
   on("settingsJoin","click",()=>{closeDialog();return showJoin();});
-  const scope = archiveKey(account);
-  $("dialogBody").onclick = async e => {
-    const button = e.target.closest("[data-restore],[data-restore-all]");
-    if (!button || scope !== archiveKey(account)) return;
-    try {
-      const ids = new Set(button.hasAttribute("data-restore-all") ? rows.map(row => row.channel_id) : [button.dataset.restore]);
-      restoreChannels(localStorage, account, ids);
-      closeDialog();
-      const restored = channels.find(row => ids.has(row.channel_id));
-      if (restored) {
-        if (tab !== "messages") await setTab("messages");
-        if (scope !== archiveKey(account)) return;
-        activeOnly = false;
-        $("activeChannels").setAttribute("aria-pressed", "false");
-        if ($("search").value) $("search").value = "";
-        expandPeerSection(restored.peer_account_id);
-        const toggle = document.querySelector('[aria-controls="contactConnList"]');
-        if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-        await selectView("contact", restored);
-      }
-      paintLists();
-    } catch (err) { notify(err.message); }
-  };
 }
 on("settingsBtn", "click", () => showSettings());
 
@@ -693,8 +649,8 @@ function paintLists() {
   renderConnections();
   const describe = person => ({
     id:person.id, title:person.peerId || "待领取邀请",
-    status:person.selected && channelStatus(person.selected,account.account_id),
-    sub:person.selected ? modeName(person.selected) : "全部已归档",
+    status:channelStatus(person.selected,account.account_id),
+    sub:modeName(person.selected),
     image:esc(contactInitial(person.peerId)),
   });
   rowList("permanentContacts", longTerm, "peer", describe, "暂无匹配联系人");

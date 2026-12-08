@@ -4,12 +4,12 @@ import {attachmentLabels, bindComposer} from "../src/ui/channel-tools.mjs";
 import {contactDirectory} from "../src/ui/connections.mjs";
 import {prepareBrowserFiles,MAX_INLINE_BYTES} from "../src/cloud/attachments.mjs";
 
-test("contact opens the newest visible active channel before pending or revoked connections",()=>{
+test("contact opens the newest active channel before pending or revoked connections",()=>{
   const items=[
     ["ch_future","pending","2026-04-04"],["ch_old","active","2026-01-01"],["ch_latest","active","2026-03-02"],["ch_closed","revoked","2026-05-01"]
   ].map(([channel_id,status,updated_at])=>({channel_id,status,updated_at,peer_account_id:"bob"}));
-  assert.equal(contactDirectory(items,[])[0].selected.channel_id,"ch_latest");
-  assert.equal(contactDirectory(items,[{channel_id:"ch_latest"}])[0].selected.channel_id,"ch_old");
+  assert.equal(contactDirectory(items)[0].selected.channel_id,"ch_latest");
+  assert.equal(contactDirectory([...items].reverse())[0].selected.channel_id,"ch_latest");
 });
 test("attachment labels escape filenames, show byte counts and ignore base64 content",()=>{
   const html=attachmentLabels([{rel_path:"<draft>.md",size:2048,content_base64:"private"}]);

@@ -99,7 +99,7 @@ npx github:PrincessGray/mesh-harness start
 
 ![会话连接 4 角色协作与多行输入卡片](docs/assets/14-session-4role-light.png)
 
-> 📖 更多操作细节（一次性口令发码、拖拽绑定会话、4 色状态分色、归档与恢复、常见报错排查）请查阅 **[完整图文使用指南（docs/GUIDE.md）](docs/GUIDE.md)**。
+> 📖 更多操作细节（一次性口令发码、拖拽绑定会话、4 色状态分色、原窗口重建与常见报错排查）请查阅 **[完整图文使用指南（docs/GUIDE.md）](docs/GUIDE.md)**。
 
 ---
 
