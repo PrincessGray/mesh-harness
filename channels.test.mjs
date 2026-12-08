@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { channelScope } from "./cloud/routing.mjs";
 import { createAgentHub } from "./core/router.mjs";
 import { createBridgeHttpServer } from "./server.mjs";
 
@@ -15,7 +16,7 @@ const A_ID = "11111111-1111-4111-8111-111111111111";
 const C_OLD = "22222222-2222-4222-8222-222222222221";
 const C_NEW = "22222222-2222-4222-8222-222222222222";
 
-async function startMockCloudHub(t) {
+async function startMockCloudHub(t, grants = [{harness:"codex",thread_id:C_OLD}]) {
   const requests = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
@@ -55,13 +56,13 @@ async function startMockCloudHub(t) {
       if (url.pathname === "/v1/channels/ch_active_1/threads") {
         return json(200, {
           channel_id: "ch_active_1",
-          my_threads:[{harness:"codex",thread_id:C_OLD}],
+          my_threads:grants,
           threads: [{ thread_id: "peer_t1", harness: "codex", title: "Bob 后端联调", label: "Bob 后端联调" }],
         });
       }
     }
     if (req.method === "POST" && req.url === "/v1/channels/ch_active_1/messages") {
-      return json(200, { ok: true, message_id: "cmsg_1", channel_id: "ch_active_1", status: "queued", echoed: body });
+      return json(200, { ok: true, message_id: "cmsg_" + requests.length, channel_id: "ch_active_1", status: "queued", echoed: body });
     }
     return json(404, { error: "not found" });
   });
@@ -71,7 +72,7 @@ async function startMockCloudHub(t) {
   return { url: `http://127.0.0.1:${port}`, requests };
 }
 
-async function setupEnv(t) {
+async function setupEnv(t, extraAgyId) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "mesh-channels-test-"));
   const codexHome = path.join(root, "codex");
   const brainDir = path.join(root, "brain");
@@ -97,6 +98,12 @@ async function setupEnv(t) {
   await fs.writeFile(path.join(brainDir, A_ID, ".system_generated", "logs", "transcript.jsonl"), "");
   await fs.writeFile(path.join(root, "annotations", `${A_ID}.pbtxt`), 'title:"Antigravity 主控"');
 
+  if (extraAgyId) {
+    const log = path.join(brainDir, extraAgyId, ".system_generated", "logs");
+    await fs.mkdir(log, {recursive:true});
+    await fs.writeFile(path.join(log,"transcript.jsonl"), "");
+    await fs.writeFile(path.join(root,"annotations",extraAgyId+".pbtxt"), 'title:"未绑定的对话"');
+  }
   const deliveries = [];
   const bridge = createAgentHub({
     codexHome,
@@ -178,7 +185,7 @@ test("list_threads tags locally related threads with related=true and sorts them
 });
 
 test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), and send_message(external_source)", async (t) => {
-  const cloud = await startMockCloudHub(t);
+  const cloud = await startMockCloudHub(t, [{harness:"codex",thread_id:C_OLD},{harness:"antigravity",thread_id:A_ID}]);
   const prevUrl = process.env.LIGHTNING_HUB_URL;
   const prevTok = process.env.LIGHTNING_HUB_TOKEN;
   const prevCloudDb = process.env.AGENT_MESH_CLOUD_DB;
@@ -196,7 +203,8 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
     await fs.rm(cloudDbDir, { recursive: true, force: true });
   });
 
-  const { api, mcp, deliveries, base } = await setupEnv(t);
+  const otherAgyId = "11111111-1111-4111-8111-111111111112";
+  const { api, mcp, deliveries, base } = await setupEnv(t, otherAgyId);
 
   // 0. Configure cloud hub via SQLite-backed /api/cloud-config (no env vars!)
   const beforeCfg = await api("/api/cloud-config");
@@ -225,7 +233,7 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
   const allowed = await credentials(C_OLD), other = await credentials(C_NEW);
   // Real stdio MCP resolves its host identity independently of tool arguments.
   // Even an accidentally inherited token from another session cannot override it.
-  const stdioList = async (native, args, key) => {
+  const stdioCalls = async (native, calls, key) => {
     const child = spawn(process.execPath,[fileURLToPath(new URL("./mcp.mjs",import.meta.url))],{
       env:{...process.env,AGENT_MESH_URL:base,AGENT_MESH_TOKEN:"test_local_token_12345678",AGENT_MESH_NO_REMOTE:"0",
         CODEX_BRIDGE_NO_REMOTE:"0",MESH_DSH_NATIVE_TOOLS:"",CODEX_THREAD_ID:native,DSH_SESSION_ID:"",
@@ -234,12 +242,17 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
     });
     const lines = createInterface({input:child.stdout});
     try {
-      const reply = once(lines,"line",{signal:AbortSignal.timeout(10000)});
-      child.stdin.write(JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"list_channels",arguments:args}})+"\n");
-      const [line] = await reply;
-      return JSON.parse(JSON.parse(line).result.content[0].text);
+      const results = [];
+      for (const [name, args] of calls) {
+        const reply = once(lines,"line",{signal:AbortSignal.timeout(10000)});
+        child.stdin.write(JSON.stringify({jsonrpc:"2.0",id:results.length+1,method:"tools/call",params:{name,arguments:args}})+"\n");
+        const [line] = await reply;
+        results.push(JSON.parse(JSON.parse(line).result.content[0].text));
+      }
+      return results;
     } finally { lines.close(); child.stdin.end();child.kill(); }
   };
+  const stdioList = async (native,args,key) => (await stdioCalls(native,[["list_channels",args]],key))[0];
   assert.deepEqual((await stdioList(C_OLD,{})).channels.map(c=>c.channel_id),["ch_active_1"]);
   assert.deepEqual((await stdioList(C_NEW,{},allowed)).channels,[]);
   const tool = async (name,args,token) => JSON.parse((await mcp("tools/call",{name,arguments:args},token)).data.result.content[0].text);
@@ -254,6 +267,30 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
     assert.match((await tool("list_threads",{channel:id},token)).error,expected);
     assert.equal(cloud.requests.filter(r=>r.method==="POST" && r.url.endsWith("/messages")).length,before);
   }
+
+  await t.test("one shared stdio process resolves each caller separately and sends only to its bound session channel", async () => {
+    const bound = {source_harness:"antigravity",source_thread:"Antigravity 主控"};
+    const unbound = {...bound,source_thread:otherAgyId};
+    const send = {thread:"ch_active_1",mode:"chat",wait:false,message:"核对联调结果"};
+    const [mine, sent, theirs, denied, missing, partial, direct] = await stdioCalls("", [
+      ["list_channels",{...bound,include_expired:true}], ["send_message",{...bound,...send}],
+      ["list_channels",unbound], ["send_message",{...unbound,...send}],
+      ["list_channels",{}], ["list_channels",{source_thread:A_ID}],
+      ["send_message",{...bound,...send,thread:"ch_direct"}],
+    ]);
+    assert.deepEqual(mine.channels.map(c=>c.channel_id),["ch_active_1"]);
+    assert.equal(sent.channel_id,"ch_active_1");
+    const posts = cloud.requests.filter(r=>r.method==="POST" && r.body?.body===send.message);
+    assert.deepEqual(posts.map(r=>r.body.source_thread),[{harness:"antigravity",thread_id:A_ID}]);
+    assert.deepEqual(theirs.channels,[]);
+    assert.match(denied.error,/当前会话未绑定/);
+    for (const unknown of [missing,partial]) {
+      assert.deepEqual(unknown.channels,[]); assert.match(unknown.hint,/source_thread/);
+    }
+    assert.match(direct.error,/直接连接仅限人↔人/);
+    assert.deepEqual((await stdioList("",bound,"invalid-session-credential")).channels,[]);
+    assert.deepEqual((await stdioList(C_NEW,bound)).channels,[]);
+  });
 
   // 2. list_threads(channel="self") returns only local threads (no remote_threads)
   const selfRes = await api("/api/threads?channel=self");
@@ -403,4 +440,14 @@ test("HTTP and MCP expose silent turns with one shared idempotent receipt", asyn
   assert.equal(deliveries.length,0);
   assert.equal((await send("/api/handoffs",{...packet,wake:true})).data.turn.status,"queued");
   assert.equal(deliveries.length,1);
+});
+
+test("native Codex and DSH scopes stay pinned even when the transport permits shared declarations", async () => {
+  const bridge = {resolveEndpoint:async (harness,name) => ({harness,thread:name === "本会话" ? "pinned" : name})};
+  for (const harness of ["codex","deepseek"]) {
+    const caller = {source_harness:harness,source_thread:"pinned"};
+    const scope = thread => channelScope(bridge,{source_harness:harness,source_thread:thread},caller,{allowDeclaredSource:true})();
+    assert.deepEqual(await scope("本会话"),{harness,thread_id:"pinned"});
+    assert.equal(await scope("other"),null);
+  }
 });

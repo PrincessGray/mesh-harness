@@ -2,7 +2,7 @@ import { createDirectDrafts, directRoutes, directSubtitle, directComposerState, 
 
 import { displayMessage, escapeHtml as esc, groupMentions, renderMarkdown } from "./markdown.mjs";
 
-import {noteHtml, attachmentLabels, attachFiles, encodeFiles} from "./channel-tools.mjs";
+import {noteHtml, attachmentLabels, attachFiles, bindComposer, encodeFiles} from "./channel-tools.mjs";
 import { openGroupEditor } from "./group-editor.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -999,6 +999,7 @@ function renderChannelHeader(v) {
     if (title) subtitle.title = title;
     else subtitle.removeAttribute("title");
     pending = routes.pending;
+    paintDirectDraft(v);
   }
   const ids = new Set();
   for (const channel of pending) {
@@ -1280,10 +1281,15 @@ function groupRoster(v) {
   $("workspace").querySelector(".chat-head-title").textContent=v.data.title;
   $("workspace").querySelector(".chat-head-sub").textContent=v.data.users.length+" 人 · "+members.length+" 位 Agent";
   const labels=["所有人",...members.filter(m=>m.status!=="muted").map(m=>m.handle)];
-  $("mentions").innerHTML=labels.map((name,i)=>'<button class="chip" data-mention="'+i+'">@'+esc(name)+'</button>').join("");
+  $("mentions").innerHTML=labels.map((name,i)=>'<button type="button" class="chip" data-mention="'+i+'">@'+esc(name)+'</button>').join("");
   $("mentions").onclick=e=>{
     const b=e.target.closest("[data-mention]");
-    if(b){$("message").value+="@"+labels[b.dataset.mention]+" ";$("message").focus();}
+    if (b) {
+      const input = $("message");
+      input.setRangeText("@"+labels[b.dataset.mention]+" ", input.selectionStart, input.selectionEnd, "end");
+      input.focus();
+      v.syncComposer();
+    }
   };
 }
 function messageHtml({ mine, name, bodyHtml, harness, meta, delivery, error }) {
@@ -1548,7 +1554,9 @@ async function refreshView(v, force = false) {
   } catch (e) {
     if (view === v) {
       if (v.kind === "guest" && [403,404,410].includes(e.status)) {
-        v.ended = true; $("message").disabled = true; $("sendForm").querySelector("button").disabled = true;
+        v.ended = true;
+        $("message").disabled = true;
+        v.syncComposer();
       }
       $("viewError").textContent = e.message;
     }
@@ -1590,7 +1598,7 @@ function paintDirectDraft(v) {
   status.classList.toggle("failed",entry?.state === "failed");
   const state=directComposerState({
     permanent:readPermanentPeers(localStorage,account).has(v.id),
-    active:directRoutes(v.data,account.account_id).active,
+    connections:channels.filter(channel => peerKey(channel) === v.id),
     draftState:entry?.state,
     posting:v.pending.some(item=>item.posting),
   });
@@ -1607,7 +1615,8 @@ function paintDirectDraft(v) {
   input.placeholder=state.placeholder;
   const form=input.form;
   form.classList.toggle("direct-offline",state.locked);
-  form.querySelector("button:last-child").disabled=state.sendDisabled;
+  v.directSendBlocked = state.sendDisabled;
+  v.syncComposer();
 }
 
 async function selectView(kind, data) {
@@ -1691,11 +1700,20 @@ async function selectView(kind, data) {
     (isGroup ? '<div id="groupRuntime" class="group-runtime" role="status" aria-live="polite"></div>' : "") + '<div id="viewError" role="status"></div><div class="composer-wrap">' +
     (kind === "contact" && peer && isHistorical(data) ? '<div class="rebuild-bar">' + button("rebuildChannel","重建连接") + '</div>' : '') +
     (isDirect ? '<div id="directDraft" role="status" aria-live="polite"></div>' : "") +
-    '<div class="mention-tools" id="mentions"></div>' +
+    '<form id="sendForm" class="composer"><div class="mention-tools" id="mentions"></div>' +
     (canAttach ? '<div class="file-tray" id="fileTray"></div><div data-file-error role="alert"></div>' : '') +
-    '<form id="sendForm" class="composer">' + (canAttach ? '<input type="file" id="channelFiles" multiple hidden><button type="button" class="icon-btn" id="chooseFiles" title="添加附件" aria-label="添加附件"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m8 13 7-7a3 3 0 0 1 4 4l-9 9a5 5 0 0 1-7-7l10-10m2 6-8 8a1 1 0 0 0 2 2l7-7"/></svg></button>' : '') + '<input id="message" aria-label="消息" placeholder="' +
+    '<div class="composer-body"><textarea id="message" rows="1" aria-label="消息" placeholder="' +
     (isGroup ? "输入 @所有人 或 @成员名…" : "发送消息…") +
-    '"><button class="btn btn-primary">发送</button></form></div></section>';
+    '"></textarea></div><div class="composer-toolbar">' +
+    (canAttach ? '<input type="file" id="channelFiles" multiple hidden><button type="button" class="composer-icon composer-attach" id="chooseFiles" title="添加附件" aria-label="添加附件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 13 7-7a3 3 0 0 1 4.2 4.2l-9 9a5 5 0 0 1-7.1-7.1l9-9M7.6 14.2l7.5-7.5"/></svg></button>' : '') +
+    '<span class="composer-hint">Shift + Enter 换行</span>' +
+    '<button type="submit" class="composer-icon composer-send" aria-label="发送" title="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></form></div></section>';
+  const form = $("sendForm"), input = $("message");
+  const files = canAttach ? attachFiles(form, $("channelFiles"), $("fileTray"), () => v.syncComposer()) : null;
+  v.syncComposer = bindComposer(form, () => ({
+    hasFiles: Boolean(files?.count),
+    blocked: v.directSendBlocked || v.pending.some(item => item.posting),
+  }));
   if (isPerson) {
     if (!isDirect) $("connectionSubtitle").title = $("connectionSubtitle").textContent;
     wirePeerToggle(peer);
@@ -1725,18 +1743,15 @@ async function selectView(kind, data) {
   }
   if (kind === "contact" && channelState(data) !== "active") {
     $("message").disabled = true;
-    $("sendForm").querySelector("button").disabled = true;
+    v.syncComposer();
     $("message").placeholder = channelPlaceholder(data,account.account_id);
   }
-  const files = canAttach ? attachFiles($("sendForm"),$("channelFiles"),$("fileTray")) : null;
   if (canAttach) $("chooseFiles").onclick=()=>$("channelFiles").click();
-  $("sendForm").onsubmit = async (e) => {
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    const input = $("message"),
-      b = e.currentTarget.querySelector("button:last-child"),
-      message = input.value.trim();
+    const message = input.value.trim();
     if (isDirect) paintDirectDraft(v);
-    if ((!message && !files?.count) || b.disabled) return;
+    if (form.querySelector('[type="submit"]').disabled) return;
     if (isDirect) {
       if (directDrafts.get(id)) directDrafts.cancel(id);
       if (!activeId) {
@@ -1746,10 +1761,10 @@ async function selectView(kind, data) {
       }
     }
     const picked = files?.take() || [];
-    b.disabled = true;
     input.value = "";
     const item = {text:message, files:picked.map(({name,size})=>({name,size})), sentAt:Date.now(), after:v.historyReady ? messageSeq(v.rows.at(-1)) : null, posting:true};
     v.pending.push(item);
+    v.syncComposer();
     outboxes.set(chatKey, v.pending);
     renderMessages(v);
     $("log").scrollTop = $("log").scrollHeight;
@@ -1781,9 +1796,9 @@ async function selectView(kind, data) {
       item.done = true;
     } finally {
       item.posting = false;
-      if (isDirect && view === v) paintDirectDraft(v);
-      else b.disabled = !!v.ended;
       if (view?.chatKey === chatKey) {
+        if (view.kind === "direct") paintDirectDraft(view);
+        else view.syncComposer();
         reconcileOutgoing(view.pending, view.rows, kind, account.account_id || "local");
         renderMessages(view);
         void refreshView(view, true);
@@ -1798,7 +1813,8 @@ async function selectView(kind, data) {
   v.firstHistory = new Promise(resolve => { v.resolveHistory = resolve; });
   renderMessages(v);
   if (previousTop !== null) $("log").scrollTop = previousTop;
-  if (draft) $("message").value = draft;
+  if (draft) input.value = draft;
+  v.syncComposer();
   if (isDirect) {
     paintDirectDraft(v);
     $("message").oninput=()=>{const entry=directDrafts.get(id);if(entry && entry.state!=="sending")directDrafts.cancel(id);};

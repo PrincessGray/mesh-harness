@@ -183,24 +183,45 @@ test("sidebar statuses share direction-aware labels and tones across themes", ()
     assert.deepEqual(channelStatus({...channel,status},"alice"),{label,tone:"neutral"});
 });
 
-test("temporary direct chats lock until a channel is active; permanent contacts can start a new connection", () => {
-  const now=Date.parse("2026-12-01");
-  const connections=["pending","revoked","closed","expired"].map(status=>({status}));
-  connections.push({status:"active",expires_at:"2026-11-30"});
-  const state=permanent=>directComposerState({permanent,active:directRoutes({connections},"alice",now).active});
-  assert.deepEqual(state(false),{locked:true,sendDisabled:true,readOnly:false,placeholder:"连接恢复后可直连（临时联系人）"});
-  assert.deepEqual(state(true),{locked:false,sendDisabled:false,readOnly:false,placeholder:"发送消息…"});
-  connections.push({channel_kind:"session",status:"active",channel_mode:"cowork"});
-  assert.equal(state(false).locked,true);
-  connections.push({channel_kind:"direct",status:"active",channel_mode:"chat"});
-  assert.deepEqual(state(false),state(true));
-  assert.equal(state(false).sendDisabled,false);
-  connections.pop();
-  assert.equal(state(false).locked,true);
+test("temporary contacts can compose while any connection is active, permanent contacts can always compose", () => {
+  const now = Date.parse("2026-12-01");
+  const connections = ["pending","revoked","closed","expired"].map(status => ({status}));
+  connections.push({status:"active", expires_at:"2026-11-30"});
+  const state = permanent => directComposerState({permanent, connections}, now);
+  assert.deepEqual(state(false), {locked:true, sendDisabled:true, readOnly:false, placeholder:"连接恢复后可直连（临时联系人）"});
+  assert.deepEqual(state(true), {locked:false, sendDisabled:false, readOnly:false, placeholder:"发送消息…"});
+  for (const kind of ["session","direct"]) {
+    connections.push({channel_kind:kind, status:"active"});
+    assert.deepEqual(state(false), state(true));
+    connections.pop();
+    assert.equal(state(false).locked, true);
+  }
+});
+
+test("Bob's two active session channels unlock a first message but only his accepted direct invite receives it", async () => {
+  const connections = ["s1","s2"].map(channel_id => ({channel_id, channel_kind:"session", status:"active", peer_account_id:"bob"}));
+  const pending = {channel_id:"d1", channel_kind:"direct", status:"pending", peer_account_id:"bob"};
+  const invites = [], sends = [];
+  const drafts = createDirectDrafts({
+    invite: async peer => { invites.push(peer); return pending; },
+    send: async (id, text) => { sends.push([id, text]); },
+    changed() {},
+  });
+  assert.equal(directComposerState({permanent:false, connections}).sendDisabled, false);
+  const routes = directRoutes({connections}, "alice");
+  assert.equal(routes.active, undefined);
+  await drafts.queue("bob", "你好", routes.invitation);
+  await drafts.sync([...connections, pending]);
+  assert.deepEqual(invites, ["bob"]);
+  assert.deepEqual(sends, []);
+  const accepted = [...connections, {...pending, status:"active"}];
+  await drafts.sync(accepted);
+  await drafts.sync(accepted);
+  assert.deepEqual(sends, [["d1", "你好"]]);
 });
 
 test("unlocking direct chat preserves the existing in-flight and pending-invitation send guards",()=>{
-  for (const access of [{permanent:true},{active:true}]) {
+  for (const access of [{permanent:true},{connections:[{channel_kind:"session",status:"active"}]}]) {
     assert.equal(directComposerState({...access,posting:true}).sendDisabled,true);
     for (const draftState of ["waiting","creating","sending"]) {
       const state=directComposerState({...access,draftState});
@@ -217,4 +238,16 @@ test("direct header uses the primary channel note verbatim and leaves unnamed co
   assert.deepEqual(directSubtitle({note:"  "+note+"  "}),{text:"直接连接 · "+note,title:note});
   for (const channel of [null, {}, {note:""}, {note:"  \n "}])
     assert.deepEqual(directSubtitle(channel),{text:"直接连接",title:""});
+});
+
+test("both viewers see the sending and replying Agents by owner; human and legacy messages keep their account name", () => {
+  const message = {sender_id:"bob",state:"agent_done",body:"核对",reply:"完成"};
+  for (const [viewer,peer,mine] of [["alice","bob",false], ["bob","alice",true]]) {
+    for (const [sender_type,name] of [["agent","bob 的 Agent"],["human","bob"],[undefined,"bob"]]) {
+      const [sent, reply] = channelMessageParts({...message,sender_type},viewer,peer,()=> "");
+      assert.equal(sent.mine,mine);
+      assert.equal(sent.name,name);
+      assert.equal(reply.name,"alice 的 Agent");
+    }
+  }
 });

@@ -13,7 +13,7 @@ description: 跨 Harness 与跨设备协作（Antigravity、Codex、DeepSeek Har
    - `thread`：本机会话标题/UUID，或远端 1v1 频道 ID（`ch_xxx`）/ 远端授权标题（对内对外完全统一）。
    - `mode`：`task`（后台派活，默认 `wait=false`，完成后自动回传）、`chat`（快速问答，默认 `wait=true`，忙时走只读分支）、`cowork`（异步协同）、`handoff`（交接）。
    - `files`：可选本地文件路径数组，随消息附带文件（自动拦截敏感文件；跨机自动打包落盘到对方收件箱）。
-   - **本机来源标识**：发本机会话时填 `source_harness="antigravity"` 和上下文里的 `Conversation ID` 作为 `source_thread`（发远端 `ch_xxx` 时无需填写）。
+   - **本机来源标识**：填 `source_harness="antigravity"`，并用当前对话上下文里的 `Conversation ID` 填 `source_thread`。共享 MCP 进程里查询 `list_channels`、向远端 `ch_xxx` 发送消息时也要带上这两项。
    - **原路追问**：传 `reply_to="<原 turn_id>"` 与 `message`。
 
 通过 `create_thread` 或 `send_message(mode="task")` 派出本机异步任务时，绑定 `source_harness` 和 `source_thread`（DSH 插件自动绑定当前会话）。成功派出后立即结束本轮，结果会唤醒原会话。严禁自行重复调研或用 `sleep` 轮询干等。显式传 `wake_on_return:false` 或同步等待时仅按回执取结果。

@@ -67,8 +67,8 @@ export function directSubtitle(channel) {
   return {text:note ? "直接连接 · " + note : "直接连接", title:note};
 }
 
-export function directComposerState({permanent, active, draftState, posting = false}) {
-  const locked = !permanent && !active;
+export function directComposerState({permanent, connections = [], draftState, posting = false}, now = Date.now()) {
+  const locked = !permanent && !connections.some(channel => channelState(channel, now) === "active");
   const readOnly = draftState === "creating" || draftState === "sending";
   return {
     locked, readOnly,
@@ -277,7 +277,8 @@ const messageStates = {
 export function channelMessageParts(message, accountId, peerId, formatTime) {
   const mine = message.sender_id === accountId;
   const sent = {
-    mine, name:message.sender_id, body:message.body, files:message.files || message.attachments,
+    mine, name:message.sender_type === "agent" ? message.sender_id + " 的 Agent" : message.sender_id,
+    body:message.body, files:message.files || message.attachments,
     meta:[messageStates[message.state] || message.state, formatTime(message.created_at)].filter(Boolean).join(" · "),
   };
   if (!message.reply) return [sent];

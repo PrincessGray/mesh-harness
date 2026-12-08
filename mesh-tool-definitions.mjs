@@ -2,7 +2,7 @@ import { SEND_MODES } from "./core/mesh-modes.mjs";
 const HARNESS_ENUM = ["codex", "antigravity", "deepseek", "workbuddy", "doubao"];
 const channelSource = {
   source_harness:{type:"string",enum:HARNESS_ENUM,description:"当前调用会话的宿主；支持原生身份自动识别。"},
-  source_thread:{type:"string",description:"当前调用会话的标题或 ID，必须与宿主身份或会话凭据一致。"},
+  source_thread:{type:"string",description:"当前调用会话的标题或 ID。共享 MCP 宿主请与 source_harness 一起填写；有原生身份或会话凭据时必须与其一致。"},
 };
 const returnInstruction = "绑定来源的异步派工默认回流唤醒。成功派出后立即结束当前轮次，严禁重复调研或用 sleep 轮询干等。";
 

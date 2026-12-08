@@ -88,23 +88,24 @@ function listChannelThreads(channel, cfg = getCloudHubConfig()) {
   return callCloudHub(`/v1/channels/${encodeURIComponent(channel)}/threads`, {}, cfg);
 }
 
-const identityHint = "请提供 source_harness 与 source_thread，并通过当前宿主的原生会话身份或会话凭据验证来源";
+const identityHint = "请使用当前会话的原生身份或会话凭据；共享 MCP 宿主请同时提供 source_harness 与 source_thread";
 const forbidden = message => Object.assign(new Error(message), {status:403});
 
-// Only transport-provided identity can establish the principal. A tool argument
-// may select the same session by title, but cannot select another principal.
-export function channelScope(bridge, args, caller) {
+// A trusted shared host can nominate a session per call. A native identity or
+// a session credential pins the principal and always takes precedence.
+export function channelScope(bridge, args, caller, {allowDeclaredSource = false} = {}) {
   let resolving;
   async function resolve() {
-    if (!caller?.source_thread || !caller.source_harness) return null;
-    const native = await bridge.resolveEndpoint(caller.source_harness, caller.source_thread);
-    if (!native?.thread || !native.harness) return null;
-    if ((args.source_thread && args.source_thread !== caller.source_thread) ||
-        (args.source_harness && args.source_harness !== caller.source_harness)) {
-      const claimed = await bridge.resolveEndpoint(args.source_harness || native.harness, args.source_thread || native.thread);
-      if (claimed.thread !== native.thread || claimed.harness !== native.harness) return null;
+    const identity = caller ?? (allowDeclaredSource ? args : null);
+    if (!identity?.source_harness || !identity.source_thread) return null;
+    const source = await bridge.resolveEndpoint(identity.source_harness, identity.source_thread);
+    if (!source?.harness || !source.thread) return null;
+    if (caller && ((args.source_thread && args.source_thread !== caller.source_thread) ||
+        (args.source_harness && args.source_harness !== caller.source_harness))) {
+      const declared = await bridge.resolveEndpoint(args.source_harness || source.harness, args.source_thread || source.thread);
+      if (declared.thread !== source.thread || declared.harness !== source.harness) return null;
     }
-    return {harness:native.harness, thread_id:native.thread};
+    return {harness:source.harness, thread_id:source.thread};
   }
   return () => resolving ??= resolve().catch(() => null);
 }

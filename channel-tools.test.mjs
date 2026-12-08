@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {attachmentLabels} from "./ui/channel-tools.mjs";
+import {attachmentLabels, bindComposer} from "./ui/channel-tools.mjs";
 import {contactDirectory} from "./ui/connections.mjs";
 import {prepareBrowserFiles,MAX_INLINE_BYTES} from "./cloud/attachments.mjs";
 
@@ -17,4 +17,60 @@ test("attachment labels escape filenames, show byte counts and ignore base64 con
   assert.deepEqual(prepareBrowserFiles([{name:"empty.txt",size:0,content_base64:""}])[0].size,0);
   const tooBig="A".repeat(Math.ceil(MAX_INLINE_BYTES/3)*4+4);
   assert.throws(()=>prepareBrowserFiles([{name:"large",content_base64:tooBig}]),/20 MB/);
+});
+
+function composerFixture() {
+  const listeners = {}, submit = {}, state = {hasFiles:false, blocked:false};
+  const input = {value:"", parentElement:{dataset:{}}, addEventListener(type, fn) { listeners[type] = fn; }};
+  let submissions = 0;
+  const sync = bindComposer({
+    elements:{namedItem:() => input},
+    querySelector:() => submit,
+    requestSubmit(button) { assert.equal(button, submit); submissions++; },
+  }, () => state);
+  return {state, input, submit, sync, submissions:() => submissions,
+    key(options = {}) {
+      let prevented = false;
+      listeners.keydown({key:"Enter", ...options, preventDefault() { prevented = true; }});
+      return prevented;
+    },
+  };
+}
+
+test("Enter submits once; IME confirmation and Shift+Enter stay in the textarea", () => {
+  const c = composerFixture();
+  c.input.value = "第一行\n第二行";
+  c.sync();
+  for (const key of [{isComposing:true}, {keyCode:229}, {shiftKey:true}, {key:"a"}])
+    assert.equal(c.key(key), false);
+  assert.equal(c.submissions(), 0);
+  assert.equal(c.key(), true);
+  c.key({repeat:true});
+  assert.equal(c.submissions(), 1);
+});
+
+test("empty drafts, files, editing and delivery locks all share one submit state", () => {
+  const c = composerFixture();
+  assert.equal(c.submit.disabled, true);
+  c.input.value = "  \n";
+  c.sync();
+  c.key();
+  assert.equal(c.submissions(), 0);
+  c.state.hasFiles = true;
+  c.sync();
+  assert.equal(c.submit.disabled, false);
+  c.state.hasFiles = false;
+  c.sync();
+  assert.equal(c.submit.disabled, true);
+  c.input.value = "保留的草稿";
+  for (const [target,key] of [[c.input,"disabled"],[c.input,"readOnly"],[c.state,"blocked"]]) {
+    target[key] = true;
+    c.sync();
+    c.key();
+    assert.equal(c.submit.disabled, true);
+    target[key] = false;
+    c.sync();
+    assert.equal(c.submit.disabled, false);
+  }
+  assert.equal(c.submissions(), 0);
 });

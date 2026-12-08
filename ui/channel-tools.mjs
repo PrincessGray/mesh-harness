@@ -15,12 +15,46 @@ export function attachmentLabels(files) {
     '</span><small>' + esc(sizeLabel(f.size)) + '</small></span>').join("");
 }
 
-export function attachFiles(form, input, tray) {
+// Keep click and keyboard submission on the same native form path.
+export function bindComposer(form, readState) {
+  const input = form.elements.namedItem("message");
+  const submit = form.querySelector('[type="submit"]');
+  const body = input.parentElement;
+  const mirror = !globalThis.CSS?.supports("field-sizing", "content");
+  const motion = globalThis.matchMedia?.("(prefers-reduced-motion: no-preference)");
+  let lastHeight, growth;
+  function sync() {
+    const {hasFiles, blocked} = readState();
+    submit.disabled = input.disabled || input.readOnly || !!blocked || (!input.value.trim() && !hasFiles);
+    if (mirror) body.dataset.value = input.value;
+    else if (motion?.matches && body.animate) {
+      // Animate the wrapper so the textarea keeps its natural height and scroll position.
+      const height = input.offsetHeight;
+      if (lastHeight && height !== lastHeight) {
+        const from = growth?.playState === "running" ? body.offsetHeight : lastHeight;
+        growth?.cancel();
+        growth = body.animate([{height:from+"px"}, {height:height+"px"}], {duration:120, easing:"ease-out"});
+      }
+      lastHeight = height;
+    }
+  }
+  input.addEventListener("input", sync);
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat && !submit.disabled) form.requestSubmit(submit);
+  });
+  sync();
+  return sync;
+}
+
+export function attachFiles(form, input, tray, changed = () => {}) {
   let selected = [];
   function paint() {
     tray.innerHTML = selected.map((f,i) => '<span class="file-chip"><span>' + esc(f.name) +
       '</span><small>' + sizeLabel(f.size) + '</small><button type="button" data-index="'+i+
       '" aria-label="移除 '+esc(f.name)+'">×</button></span>').join("");
+    changed();
   }
   function add(files) {
     const next = [...selected];

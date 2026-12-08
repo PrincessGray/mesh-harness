@@ -169,7 +169,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
           try {
             const name = rpc.params?.name;
             const args = rpc.params?.arguments || {};
-            const scope = channelScope(bridge,args,credentialCaller(req.headers.authorization?.replace(/^Bearer /,"")));
+            const scope = mcpScope(args);
             let result;
             if (name === "list_channels") result = await listAgentChannels(scope,args.include_expired);
             else if (name === "list_threads") result = await listRoutedThreads(bridge, args.channel, args, scope);
@@ -340,13 +340,22 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         const encoded = Buffer.from(JSON.stringify({source_harness:caller.harness,source_thread:caller.thread})).toString("base64url");
         return sendJson(res,201,{session_token:encoded + "." + sessionKey(encoded)},true);
       }
+      function mcpScope(args) {
+        const auth = req.headers.authorization;
+        const trustedHost = Boolean(token && auth === `Bearer ${token}`);
+        const native = req.headers["x-mesh-native-source"];
+        const sessionKey = req.headers["x-mesh-session-key"];
+        if (trustedHost && native !== undefined) {
+          let caller;
+          try { caller = JSON.parse(Buffer.from(native,"base64url").toString("utf8")); } catch {}
+          return channelScope(bridge,args,caller);
+        }
+        if (trustedHost && sessionKey === undefined)
+          return channelScope(bridge,args,null,{allowDeclaredSource:true});
+        return channelScope(bridge,args,credentialCaller(trustedHost ? sessionKey : auth?.replace(/^Bearer /,"")));
+      }
       function transportScope(args) {
-        if (!agentApi) return undefined;
-        let caller;
-        if (token && req.headers["x-mesh-native-source"]) {
-          try { caller = JSON.parse(Buffer.from(req.headers["x-mesh-native-source"],"base64url").toString("utf8")); } catch {}
-        } else caller = credentialCaller(req.headers["x-mesh-session-key"]);
-        return channelScope(bridge,args,caller);
+        return agentApi ? mcpScope(args) : undefined;
       }
 
       const invite = /^\/api\/channels\/(ch_[\w-]+)(?:\/(accept|reactivate|revoke))?$/.exec(pathname);
