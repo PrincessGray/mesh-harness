@@ -5,17 +5,17 @@ import { fileURLToPath } from "node:url";
 import { forDisplay, formatMcpResult } from "../core/addresses.mjs";
 import { TOOLS } from "../mesh-tool-definitions.mjs";
 import { getCloudHubConfig, setCloudHubConfig, clearCloudHubConfig } from "../cloud/config.mjs";
-import { channelBindings, createChannelInvite, channelMessages, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
+import { acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
 import { createPairHost } from "../cloud/pair.mjs";
 import { createGroups } from "../core/groups.mjs";
 import { createCloudSseReceiver } from "../cloud/sse.mjs";
 
-async function readJsonBody(req) {
+async function readJsonBody(req, limit = 2 * 1024 * 1024) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > 2 * 1024 * 1024) throw new Error("Request body too large");
+    if (bytes > limit) throw Object.assign(Error("请求内容超过大小上限"),{status:413});
     chunks.push(chunk);
   }
   const text = Buffer.concat(chunks).toString("utf8").trim();
@@ -47,11 +47,30 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
     identity = {...cfg, id};
     return id;
   }
+  async function guestOwner() {
+    const cfg = getCloudHubConfig();
+    if (!cfg) return "local";
+    const id = await currentAccount();
+    const now = getCloudHubConfig();
+    if (!id || cfg.url !== now?.url || cfg.token !== now?.token) throw Error("云端账号已切换，请重试");
+    return JSON.stringify([cfg.url,id]);
+  }
   const pairHost = () => pairs ??= createPairHost({bridge,dataDir});
   const groupStore = () => groups ??= createGroups({bridge,dataDir,currentUser:() => knownUser() || "local",resume:resumePairs});
   if (resumePairs) { pairHost().start(); groupStore(); }
   server.once("close", () => { pairs?.close(); groups?.close(); });
-  const cloudSse = enableCloudSse ? createCloudSseReceiver({ getConfig: getCloudHubConfig, bridge, onLog: (m) => console.error(m) }) : null;
+  const dashboardStreams = new Set();
+  const cloudSse = enableCloudSse ? createCloudSseReceiver({
+    getConfig:getCloudHubConfig, bridge, onLog:m => console.error(m),
+    onChannelsChanged() {
+      for (const res of dashboardStreams) {
+        if (!res.write("event: channels\ndata: {}\n\n")) {
+          dashboardStreams.delete(res);
+          res.end();
+        }
+      }
+    },
+  }) : null;
   server.on("request", async (req, res) => {
     try {
       const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
@@ -71,7 +90,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         return res.end(html);
       }
 
-      if (req.method === "GET" && ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/group-editor.mjs"].includes(pathname)) {
+      if (req.method === "GET" && ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/group-editor.mjs", "/ui/channel-tools.mjs"].includes(pathname)) {
         const script = await fs.readFile(new URL(".." + pathname, import.meta.url));
         res.writeHead(200, {"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-cache"});
         return res.end(script);
@@ -181,7 +200,32 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
       if (pathname === "/api/pair/create" && req.method === "POST") {
         return sendJson(res,201,await pairHost().create(await readJsonBody(req)),true);
       }
-      if (pathname === "/api/pair" && req.method === "GET") return sendJson(res,200,{pairs:pairHost().list()},true);
+      if (pathname === "/api/pair/join" && req.method === "POST") {
+        const input = await readJsonBody(req);
+        return sendJson(res,201,await pairHost().join(input,await guestOwner()),true);
+      }
+      if (pathname === "/api/pair/guests" && req.method === "GET")
+        return sendJson(res,200,{pairs:pairHost().listGuests(await guestOwner())},true);
+      if (pathname === "/api/pair" && req.method === "GET") {
+        const cfg = getCloudHubConfig(), accountId = knownUser();
+        const guests = !cfg ? pairHost().listGuests("local") : accountId ? pairHost().listGuests(JSON.stringify([cfg.url,accountId])) : [];
+        return sendJson(res,200,{pairs:[...pairHost().list(),...guests]},true);
+      }
+      const guest = /^\/api\/pair\/(guest_[\w-]+)(\/messages)?$/.exec(pathname);
+      if (guest) {
+        const owner = await guestOwner(), id = guest[1];
+        if (guest[2] && req.method === "POST")
+          return sendJson(res,201,await pairHost().postGuest(id,owner,await readJsonBody(req)),true);
+        if (guest[2] && req.method === "GET") {
+          const controller = new AbortController();
+          res.once("close", () => controller.abort());
+          const messages = await pairHost().guestMessages(id,owner,Number(url.searchParams.get("after") || 0),
+            Number(url.searchParams.get("wait") || 0),controller.signal);
+          if (!res.destroyed) return sendJson(res,200,{messages},true);
+          return;
+        }
+        if (!guest[2] && req.method === "DELETE") return sendJson(res,200,await pairHost().removeGuest(id,owner),true);
+      }
       const pair = /^\/api\/pair\/([\w-]+)$/.exec(pathname);
       if (pair && req.method === "DELETE") return sendJson(res,200,await pairHost().remove(pair[1]),true);
 
@@ -263,7 +307,26 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         return sendJson(res, 200, cleared);
       }
 
+      // Signal a directory refresh only. The authenticated list API remains the source of channel data.
+      if (pathname === "/api/channels/events" && req.method === "GET") {
+        if (!cloudSse) { res.writeHead(204).end(); return; }
+        res.writeHead(200, {"Content-Type":"text/event-stream","Cache-Control":"no-store"});
+        res.write(": ready\n\n");
+        dashboardStreams.add(res);
+        res.once("close", () => dashboardStreams.delete(res));
+        return;
+      }
+      if (pathname === "/api/channels/join" && req.method === "POST")
+        return sendJson(res,200,await joinChannel(await readJsonBody(req)),true);
+      const invite = /^\/api\/channels\/(ch_[\w-]+)(?:\/(accept|reactivate|revoke))?$/.exec(pathname);
+      if (invite && req.method === "POST" && invite[2] === "accept")
+        return sendJson(res,200,await acceptChannel(invite[1],await readJsonBody(req)),true);
+      if (invite && req.method === "POST" && invite[2] === "reactivate")
+        return sendJson(res,200,await reactivateChannel(invite[1],await readJsonBody(req)),true);
+      if (invite && ((req.method === "DELETE" && !invite[2]) || (req.method === "POST" && invite[2] === "revoke")))
+        return sendJson(res,200,await revokeChannel(invite[1]),true);
       const bindings = /^\/api\/channels\/(ch_[\w-]+)\/threads$/.exec(pathname);
+      if (bindings && req.method === "PUT") return sendJson(res,200,await setChannelThreads(bindings[1],(await readJsonBody(req)).threads),true);
       if (bindings && req.method === "GET") {
         return sendJson(res, 200, await channelBindings(bindings[1]), true);
       }
@@ -312,7 +375,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
       }
 
       if (req.method === "POST" && pathname === "/api/send") {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, 28 * 1024 * 1024);
         const mode = body.mode || "task";
         const data = await routeMessage(body, (message) =>
           bridge.send({
@@ -375,6 +438,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
 
       return sendJson(res, 404, { error: "not_found", pathname });
     } catch (err) {
+      if (res.destroyed) return;
       return sendJson(res, Number.isInteger(err.status) && err.status >= 400 && err.status <= 599 ? err.status : 400, { error: err.message || String(err) });
     }
   });

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {contactDirectory,readPermanentPeers,setPeerPermanent,archiveChannel,readArchive,restoreChannels,archiveKey,bindingPair,channelState,invitationFor} from "./ui/connections.mjs";
+import {noteHtml} from "./ui/channel-tools.mjs";
+import {directSubtitle,directComposerState,channelStatus,invitationActions,createDirectDrafts,directRoutes,contactInitial,channelPlaceholder,parseJoinText,contactDirectory,readPermanentPeers,setPeerPermanent,archiveChannel,readArchive,restoreChannels,archiveKey,bindingPair,channelState,requestReactivation,channelMessageParts} from "./ui/connections.mjs";
 
 test("archive namespaces include the Hub and account; signed-out identities cannot share an archive", () => {
   const acct={url:"https://hub.test",configured:true,account_id:"alice"};
@@ -71,13 +72,145 @@ test("binding labels distinguish both sides, unbound sessions, and unreadable gr
   assert.equal(bindingPair({peer_threads_count:1},{threads:[],peer_history_unavailable:true}).theirs,"对方历史绑定未确认");
 });
 
-test("reinviting expires pending deadlines, copies only my grants, and refuses unknown originals", () => {
-  const c={status:"pending",expires_at:"2020-01-01",peer_account_id:"bob",channel_mode:"cowork",allow_task:true,my_threads_count:1};
-  assert.equal(channelState(c),"expired");
-  assert.equal(channelState({...c,status:"revoked"}),"revoked");
-  const mine={thread_id:"ours",harness:"codex",title:"工作"};
-  assert.deepEqual(invitationFor(c,{my_threads:[mine],threads:[{thread_id:"peer"}]}).threads,[mine]);
-  assert.throws(()=>invitationFor(c,{error:"offline"}),/核对/);
-  assert.deepEqual(invitationFor({...c,my_threads_count:0},{error:"offline"}).threads,[]);
-  assert.throws(()=>invitationFor({...c,status:"active",expires_at:null},{}),/历史/);
+test("both reactivation entry points use the historical channel ID without allocating a new card", async () => {
+  const channel={channel_id:"ch_old",status:"pending",expires_at:"2020-01-01",peer_account_id:"bob"};
+  assert.equal(channelState(channel),"expired");
+  const calls=[];
+  const updated=await requestReactivation(channel, (...args)=>{calls.push(args);return {channel_id:"ch_old",status:"pending"};});
+  assert.deepEqual(calls,[["/api/channels/ch_old/reactivate","POST",{}]]);
+  assert.equal(updated.channel_id,channel.channel_id);
+  assert.throws(()=>requestReactivation({...channel,status:"active",expires_at:null},()=>assert.fail()),/历史/);
+});
+
+test("notes are literal, optional, and excluded from join code parsing", () => {
+  const note = "核对 <b>接口</b> 和 https://other.example/skill mp_other";
+  assert.equal(noteHtml(""), "");
+  assert.equal(noteHtml(undefined), "");
+  assert.match(noteHtml(note), /&lt;b&gt;接口&lt;\/b&gt;/);
+  assert.deepEqual(parseJoinText("从 https://hub.example/skill 获取，加入 mp_first\n备注：" + note),
+    {hub:"https://hub.example",code:"mp_first",kind:"guest"});
+});
+
+test("channel timeline uses sender status and send time, the receiving Agent and the receipt time", () => {
+  const message={sender_id:"alice",body:"核对",state:"agent_done",reply:"好了",created_at:"09:01",updated_at:"09:05"};
+  for (const [account,peer,mine] of [["alice","bob",true],["bob","alice",false]]) {
+    const [sent,reply]=channelMessageParts(message,account,peer,t=>t);
+    assert.equal(sent.mine,mine);assert.equal(sent.meta,"已回复 · 09:01");assert.equal(sent.name,"alice");
+    assert.deepEqual(reply,{name:"bob 的 Agent",reply:"好了",meta:"09:05"});
+    const failed=channelMessageParts({...message,state:"failed",reply:"未绑定目标"},account,peer,t=>t);
+    assert.equal(failed[0].meta,"发送失败 · 09:01");assert.deepEqual(failed[1],{error:"未绑定目标",meta:"09:05"});
+    assert.equal(channelMessageParts({...message,updated_at:null},account,peer,t=>t)[1].meta,"09:01");
+    const [delivered]=channelMessageParts({...message,state:"delivered",reply:null},account,peer,t=>t);
+    assert.equal(delivered.meta,"已送达 · 09:01");
+  }
+  assert.equal(channelMessageParts({...message,sender_id:"bob"},"alice","bob",t=>t)[1].name,"alice 的 Agent");
+});
+
+test("direct routing considers both invitation directions; new messages prefer a live channel, then an existing chat invitation", () => {
+  const c=(channel_id,status,initiator_id,channel_mode="chat",updated_at="2026-01-01")=>({channel_id,status,initiator_id,channel_mode,updated_at});
+  const rows=[c("old","active","bob"),c("live","active","alice","task","2026-02-01"),c("in","pending","bob"),
+    c("out","pending","alice"),c("task","pending","alice","task"),c("gone","expired","bob")];
+  const routes=directRoutes({connections:rows},"alice");
+  assert.equal(routes.active.channel_id,"live");
+  assert.deepEqual(routes.pending.map(c=>c.channel_id),["in","out","task"]);
+  assert.equal(routes.invitation.channel_id,"out");
+  assert.equal(directRoutes({connections:[rows[2]]},"alice").invitation.channel_id,"in");
+  assert.equal(directRoutes({connections:rows.slice(4)},"alice").invitation,undefined);
+});
+
+test("a first message waits for its own invitation and sends once across concurrent directory refreshes", async()=>{
+  const posts=[], target={channel_id:"wanted",peer_account_id:"bob",status:"pending"};
+  let invites=0, finish;
+  const drafts=createDirectDrafts({invite:async()=>{invites++;return target;},changed:()=>{},
+    send:async(id,text)=>{posts.push([id,text]);await new Promise(r=>finish=r);}});
+  await Promise.all([drafts.queue("bob","你好"),drafts.queue("bob","repeat")]);
+  assert.equal(invites,1);
+  await drafts.sync([target,{...target,channel_id:"unrelated",status:"active"}]);
+  assert.equal(posts.length,0);
+  const active=[{...target,status:"active"}];
+  const first=drafts.sync(active);await drafts.sync(active);
+  assert.deepEqual(posts,[["wanted","你好"]]);
+  finish();await first;await drafts.sync(active);
+  assert.equal(drafts.get("bob"),undefined);
+});
+
+test("existing incoming invitations are reused; rejection, send failure and account changes cannot resend a draft", async()=>{
+  const target={channel_id:"x",peer_account_id:"bob"};
+  let calls=0;
+  const drafts=createDirectDrafts({invite:()=>assert.fail("duplicate invite"),changed:()=>{},send:async()=>{calls++;throw Error("连接已断开");}});
+  await drafts.queue("bob","first",target);
+  await drafts.sync([{...target,status:"revoked"}]);
+  assert.equal(drafts.get("bob").state,"cancelled");
+  const active=[{...target,status:"active"}];
+  await drafts.sync(active);assert.equal(calls,0);
+  drafts.cancel("bob");await drafts.queue("bob","second",target);
+  await drafts.sync(active);await drafts.sync(active);
+  assert.equal(drafts.get("bob").error,"连接已断开");assert.equal(calls,1);
+  drafts.clear();await drafts.queue("bob","third",target);drafts.clear();
+  await drafts.sync(active);assert.equal(calls,1);
+});
+
+test("contact initials and unavailable composers reflect invitation direction and lifecycle",()=>{
+  assert.deepEqual(["bob","kevin",null].map(contactInitial),["B","K","邀"]);
+  for (const status of ["revoked","closed","expired"]) assert.match(channelPlaceholder({status},"alice"),/重建/);
+  assert.match(channelPlaceholder({status:"pending",initiator_id:"alice"},"alice"),/对方接受/);
+  assert.match(channelPlaceholder({status:"pending",initiator_id:"bob"},"alice"),/上方接受/);
+});
+
+test("direct invitation bar only offers actions on incoming pending invites; specific cards still manage outgoing invites", () => {
+  const invitation = {status:"pending", initiator_id:"bob"};
+  for (const kind of ["direct","contact"]) {
+    assert.deepEqual(invitationActions(invitation,"alice",kind),["accept","reject"]);
+    assert.deepEqual(invitationActions({...invitation,status:"active"},"alice",kind),[]);
+    assert.deepEqual(invitationActions({...invitation,expires_at:"2000-01-01"},"alice",kind),[]);
+    assert.deepEqual(invitationActions(invitation,null,kind),[]);
+    assert.deepEqual(invitationActions({status:"pending"},"alice",kind),[]);
+  }
+  assert.deepEqual(invitationActions(invitation,"bob","direct"),[]);
+  assert.deepEqual(invitationActions(invitation,"bob","contact"),["revoke"]);
+});
+
+test("sidebar statuses share direction-aware labels and tones across themes", () => {
+  const channel = {status:"pending",initiator_id:"alice"};
+  assert.deepEqual(channelStatus(channel,"alice"),{label:"等待对方接受",tone:"outgoing"});
+  assert.deepEqual(channelStatus(channel,"bob"),{label:"待你接受",tone:"incoming"});
+  assert.deepEqual(channelStatus(channel,null),{label:"邀请待接受",tone:"neutral"});
+  assert.deepEqual(channelStatus({...channel,status:"active"},"alice"),{label:"已连接",tone:"active"});
+  assert.deepEqual(channelStatus({...channel,expires_at:"2000-01-01"},"bob"),{label:"已到期",tone:"neutral"});
+  for (const [status,label] of [["revoked","已撤销"],["closed","已关闭"],["expired","已到期"]])
+    assert.deepEqual(channelStatus({...channel,status},"alice"),{label,tone:"neutral"});
+});
+
+test("temporary direct chats lock until a channel is active; permanent contacts can start a new connection", () => {
+  const now=Date.parse("2026-12-01");
+  const connections=["pending","revoked","closed","expired"].map(status=>({status}));
+  connections.push({status:"active",expires_at:"2026-11-30"});
+  const state=permanent=>directComposerState({permanent,active:directRoutes({connections},"alice",now).active});
+  assert.deepEqual(state(false),{locked:true,sendDisabled:true,readOnly:false,placeholder:"连接恢复后可直连（临时联系人）"});
+  assert.deepEqual(state(true),{locked:false,sendDisabled:false,readOnly:false,placeholder:"发送消息…"});
+  connections.push({status:"active",channel_mode:"cowork"});
+  assert.deepEqual(state(false),state(true));
+  assert.equal(state(false).sendDisabled,false);
+  connections.pop();
+  assert.equal(state(false).locked,true);
+});
+
+test("unlocking direct chat preserves the existing in-flight and pending-invitation send guards",()=>{
+  for (const access of [{permanent:true},{active:true}]) {
+    assert.equal(directComposerState({...access,posting:true}).sendDisabled,true);
+    for (const draftState of ["waiting","creating","sending"]) {
+      const state=directComposerState({...access,draftState});
+      assert.equal(state.locked,false);
+      assert.equal(state.sendDisabled,true);
+      assert.equal(state.readOnly,draftState !== "waiting");
+    }
+    assert.equal(directComposerState({...access,draftState:"failed"}).sendDisabled,false);
+  }
+});
+
+test("direct header uses the primary channel note verbatim and leaves unnamed connections clean", () => {
+  const note = '联调 <登录> "接口" & 校验权限。'.repeat(12);
+  assert.deepEqual(directSubtitle({note:"  "+note+"  "}),{text:"直接连接 · "+note,title:note});
+  for (const channel of [null, {}, {note:""}, {note:"  \n "}])
+    assert.deepEqual(directSubtitle(channel),{text:"直接连接",title:""});
 });

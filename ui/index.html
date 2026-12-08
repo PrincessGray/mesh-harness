@@ -206,13 +206,17 @@
     .conn-card:hover, .connection:focus-within .conn-card { background:var(--hover) }
     .conn-card[aria-pressed="true"] { background:var(--active); border-color:color-mix(in srgb,var(--accent) 38%,transparent) }
     .binding-line { display:grid; grid-template-columns:10px minmax(0,1fr); align-items:center; gap:7px; font-size:12.5px }
-    .binding-line strong,.binding-line > span:last-child,#connectionSubtitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+    .binding-line strong,.binding-line > span:last-child,#connectionSubtitle,#directSubtitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
     .binding-line strong { font-weight:580 }
     .binding-line.peer { color:var(--muted) }
     .state-dot { width:6px;height:6px;border-radius:50%;justify-self:center;background:var(--muted) }
     .state-dot.active { background:var(--green,#36aa88) }
     .state-dot.pending { background:var(--amber,#d39436) }
     .conn-meta { display:flex;align-items:center;gap:6px;padding-left:17px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums }
+    .channel-status {color:var(--muted)}
+    .channel-status.active {color:var(--green)}
+    .channel-status.incoming {color:var(--accent)}
+    .channel-status.outgoing {color:var(--amber)}
     .mode-tag { border:1px solid var(--border-strong);border-radius:4px;padding:0 4px;line-height:15px }
     .historical .binding-line:first-child { padding-right:50px }
     .conn-tools { position:absolute;right:5px;top:5px;display:flex;gap:2px;opacity:0;pointer-events:none }
@@ -507,6 +511,72 @@
     .cloud-settings{border-top:1px solid var(--border);margin-top:16px;padding-top:12px}
     .cloud-settings summary{cursor:pointer;font-weight:600;padding:4px 0}
     .cloud-settings[open] summary{margin-bottom:14px}
+
+    .join-entry {display:flex;align-items:center;justify-content:space-between;width:100%;padding:7px 11px;margin:0 0 8px;background:transparent;border:1px solid var(--border);border-radius:7px;color:var(--ink);font:inherit;font-size:12px;cursor:pointer}
+    .join-entry:hover,.guest-open:hover {background:var(--elevated)}
+    .join-entry span {color:var(--muted)}
+    .join-text {width:100%;min-height:72px;resize:vertical;font:inherit}
+    .invitation-bar:not([hidden]) {display:block;min-height:0;max-height:40dvh;overflow:auto;padding:0 clamp(12px,3vw,24px);border-bottom:1px solid var(--border);background:var(--panel)}
+    .invite-card {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-block:10px}
+    .invite-card+.invite-card {border-top:1px solid var(--border)}
+    .invite-copy {display:grid;gap:2px;flex:1 1 120px;min-width:0;overflow-wrap:anywhere}
+    .invite-copy span,.invitation-bar summary,.invitation-bar small {color:var(--muted);font-size:12px}
+    .invite-actions {display:flex;gap:6px;flex-wrap:wrap}
+    .invitation-bar details {width:100%;min-width:0}
+    .invitation-bar summary {cursor:pointer;width:fit-content}
+    .invitation-bar details label {display:block;font-size:12px;margin:8px 0 4px}
+    .invitation-bar select {width:min(100%,360px);color:var(--ink);background:var(--elevated);border:1px solid var(--border-strong);border-radius:5px;padding:5px}
+    .invite-error:not(:empty) {width:100%;color:var(--danger);font-size:13px}
+    .guest-row {display:flex;gap:8px;align-items:center}
+    .guest-open {flex:1;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+    .network-entry {display:flex;gap:6px}
+    .network-entry .join-entry {flex:1;min-width:0}
+    .binding-picker {flex-basis:100%;min-width:0;border:1px dashed var(--border-strong);border-radius:8px;padding:10px;background:var(--bg)}
+    .binding-picker.over,.composer.file-over {outline:2px solid var(--accent);outline-offset:-2px}
+    .binding-picker label,.channel-form>label {display:grid;gap:5px;color:var(--muted);font-size:12px}
+    .binding-picker .session-matches:not([hidden]) {display:grid;max-height:min(180px,23dvh);overflow:auto}
+    .binding-picker .session-matches[hidden]{display:none}
+    .binding-choice:empty {display:none}
+    .binding-choice .bound-session {margin-top:6px}
+    .channel-form {display:grid;gap:16px}
+    .channel-form>.btn {justify-self:start}
+    #channelShare:not([hidden]) {display:grid;gap:8px;margin-top:12px}
+    #channelShare .btn {justify-self:start}
+    .chat-head:has(#bindChannel),.chat-head:has(#openGuestSession) {height:auto;min-height:52px;flex-wrap:wrap;padding-block:8px}
+    .chat-head .actions {display:flex;flex-wrap:wrap;gap:4px;min-width:0;max-width:100%}
+    .chat-head-left:has(.contact-avatar) {flex:1 1 180px}
+    .chat-head-left:has(.contact-avatar)>div {flex:1;min-width:0}
+    #connectionSubtitle {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:5px;max-width:65ch}
+    .binding-side {display:flex;min-width:0}
+    .binding-side>span:first-child,.contact-avatar {flex:none}
+    .binding-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .composer button:disabled {opacity:.55;cursor:default}
+    .composer.direct-offline {background:var(--bg)}
+    .composer.direct-offline .btn-primary:disabled {background:var(--elevated);border-color:var(--border-strong);color:var(--muted);opacity:1}
+    .direct-entry {font-weight:600}
+    #directDraft:not(:empty) {margin-bottom:6px;font-size:12px;color:var(--muted)}
+    #directDraft.failed {color:var(--danger)}
+    .composer input:disabled::placeholder {color:var(--muted);opacity:1}
+    .chat-head:has(.contact-avatar) {height:auto;min-height:52px;flex-wrap:wrap;padding-block:8px}
+    @media(max-width:720px){.chat-head-left:has(.contact-avatar),.chat-head-left:has(#connectionSubtitle){flex:1 1 100%}}
+    .file-tray {display:flex;flex-wrap:wrap;gap:4px}
+    .file-tray:not(:empty){margin-bottom:5px}
+    .file-chip {display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 7px;margin:2px;border:1px solid var(--border-strong);border-radius:6px}
+    .file-chip>span {min-width:0;overflow-wrap:anywhere}
+    .file-chip small {white-space:nowrap;color:var(--muted)}
+    .file-chip button {border:0;background:transparent;color:inherit;cursor:pointer}
+    [data-file-error]:not(:empty){font-size:12px;color:var(--danger);padding:3px 0}
+    #chooseFiles {flex:none}
+    @media(max-width:720px){.chat-head:has(#bindChannel) .actions {width:100%}.invitation-bar{max-height:38dvh;overflow:auto}}
+    .note-field {display:block;margin:8px 0 5px;color:var(--muted);font-size:12px}
+    .collaboration-note {display:block;min-width:0;color:var(--ink);font-size:13px;line-height:1.45;overflow-wrap:anywhere;white-space:normal}
+    .conn-card .collaboration-note {padding-inline-start:17px;font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .invite-card>.collaboration-note {flex:1 0 100%}
+    .chat-head:has(.collaboration-note) {height:auto;min-height:52px;padding-block:8px;flex-wrap:wrap}
+    .chat-head-left:has(.collaboration-note) {flex:1 1 220px}
+    .rebuild-bar {display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:8px;color:var(--muted);font-size:12px}
+    .channel-error {align-self:center;box-sizing:border-box;max-width:100%;padding:5px 10px;border-inline-start:2px solid var(--danger);background:color-mix(in srgb,var(--danger) 9%,var(--panel));color:var(--ink);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+    .channel-error strong {color:var(--danger)} .channel-error small {color:var(--muted);white-space:nowrap}
   </style>
 </head>
 <body>
@@ -535,6 +605,8 @@
 
       <div id="searchBox" class="field search" hidden><input id="search" aria-label="搜索列表" placeholder="搜索当前列表"></div>
       <div class="sidebar-body" id="paneMessages" hidden>
+        <div role="toolbar" aria-label="组网连接" class="network-entry" data-cloud-only><button type="button" class="join-entry" id="inviteContact">邀请联系人<span aria-hidden="true">＋</span></button>
+        <button type="button" class="join-entry" id="openJoin" data-cloud-only>加入连接<span aria-hidden="true">→</span></button></div>
         <button class="pair-strip" id="openPairStrip" data-cloud-only>
           <div>
             <div class="pair-strip-title">⚡ 生成一次性连接口令</div>
@@ -579,6 +651,7 @@
               <span id="contactConnTitle">连接</span>
               <span class="section-count" id="contactConnCount"></span>
             </button>
+            <button type="button" id="addPeerChannel" class="section-action" aria-label="给此联系人新建连接">+ 新建</button>
           </div>
           <div id="contactConnList" class="conn-list"></div>
         </section>

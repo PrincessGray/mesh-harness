@@ -66,6 +66,26 @@ export async function prepareOutgoingFiles(filePaths, { inlineContent = false } 
   return items;
 }
 
+export function prepareBrowserFiles(attachments) {
+  if (!Array.isArray(attachments)) throw Error("附件必须是列表");
+  let total = 0;
+  return attachments.map(file => {
+    if (!file || typeof file.name !== "string" || !file.name.trim() || /[/\\]/.test(file.name))
+      throw Error("无效的附件名");
+    const name = safeName(file.name);
+    if (isSensitiveFile(name)) throw Error("禁止发送敏感文件：" + name);
+    const data = file.content_base64;
+    if (typeof data !== "string" || data.length > 4 * Math.ceil(MAX_INLINE_BYTES / 3))
+      throw Error("跨设备直传单文件上限 20 MB");
+    const buf = Buffer.from(data, "base64");
+    if (buf.toString("base64") !== data || (file.size !== undefined && file.size !== buf.length))
+      throw Error("附件内容或大小无效：" + name);
+    total += buf.length;
+    if (total > MAX_INLINE_BYTES) throw Error("每条消息的浏览器附件总计限 20 MB");
+    return {name, size:buf.length, sha256:crypto.createHash("sha256").update(buf).digest("hex"), content_base64:data};
+  });
+}
+
 export async function saveIncomingAttachments(attachments, { inboxDir, sourceKey = "remote" } = {}) {
   if (!Array.isArray(attachments) || !attachments.length) return [];
   const root = inboxDir || process.env.AGENT_MESH_INBOX_DIR || path.join(os.homedir(), ".agent-mesh", "inbox");

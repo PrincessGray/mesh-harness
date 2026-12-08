@@ -233,7 +233,7 @@ test("list_channels, list_threads(channel=self|ch_xxx), send_message(channel), a
   assert.equal(created.status,201);
   assert.equal(created.data.status,"pending");
   assert.deepEqual(cloud.requests.at(-1).body,invite);
-  assert.equal((await api("/api/channels", {method:"POST",body:JSON.stringify({...invite,peer_account_id:""})})).status,400);
+  assert.equal((await api("/api/channels", {method:"POST",body:JSON.stringify({...invite,channel_mode:"invalid"})})).status,400);
 
   // 4. list_threads() without channel returns local threads + aggregated remote_threads
   const allRes = await mcp("tools/call", { name: "list_threads", arguments: {} });

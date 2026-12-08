@@ -27,6 +27,108 @@ export function bindingPair(c, detail) {
   };
 }
 
+export function contactInitial(peer) {
+  return Array.from(peer || "")[0]?.toLocaleUpperCase() || "邀";
+}
+
+export function directRoutes(person, accountId, now = Date.now()) {
+  const rows = [...person.connections].sort((a,b) =>
+    (Date.parse(b.updated_at || b.created_at) || 0) - (Date.parse(a.updated_at || a.created_at) || 0));
+  const pending = rows.filter(c => channelState(c, now) === "pending");
+  const chats = pending.filter(c => (c.channel_mode || "chat") === "chat");
+  return {active:rows.find(c => channelState(c, now) === "active"),
+    pending, invitation:chats.find(c => c.initiator_id === accountId) || chats[0]};
+}
+
+const channelLabels = {
+  active: {label:"已连接", tone:"active"},
+  incoming: {label:"待你接受", tone:"incoming"},
+  outgoing: {label:"等待对方接受", tone:"outgoing"},
+  pending: {label:"邀请待接受", tone:"neutral"},
+  expired: {label:"已到期", tone:"neutral"},
+  revoked: {label:"已撤销", tone:"neutral"},
+  closed: {label:"已关闭", tone:"neutral"},
+};
+
+function pendingDirection(channel, accountId) {
+  if (!accountId || !channel.initiator_id) return "pending";
+  return channel.initiator_id === accountId ? "outgoing" : "incoming";
+}
+
+export function channelStatus(channel, accountId, now = Date.now()) {
+  const state = channelState(channel, now);
+  const key = state === "pending" ? pendingDirection(channel, accountId) : state;
+  return Object.hasOwn(channelLabels, key) ? channelLabels[key] : {label:"状态未知", tone:"neutral"};
+}
+
+export function directSubtitle(channel) {
+  const note = channel?.note?.trim() || "";
+  return {text:note ? "直接连接 · " + note : "直接连接", title:note};
+}
+
+export function directComposerState({permanent, active, draftState, posting = false}) {
+  const locked = !permanent && !active;
+  const readOnly = draftState === "creating" || draftState === "sending";
+  return {
+    locked, readOnly,
+    sendDisabled: locked || readOnly || posting || draftState === "waiting",
+    placeholder: locked ? "连接恢复后可直连（临时联系人）" : "发送消息…",
+  };
+}
+
+export function channelPlaceholder(c, accountId) {
+  if (channelState(c) === "active") return "发送消息…";
+  if (channelState(c) === "pending") return c.initiator_id === accountId
+    ? "对方接受邀请后即可发送消息" : "请先在上方接受邀请";
+  return "连接已结束，可点击重建连接继续";
+}
+
+// A first message belongs to the invitation the user saw. Another active
+// channel, a later login or a second directory refresh must never deliver it.
+export function createDirectDrafts({invite, send, changed}) {
+  const drafts = new Map();
+  function current(peer, entry) { return drafts.get(peer) === entry; }
+  async function queue(peer, text, invitation) {
+    if (drafts.has(peer)) return;
+    const entry = {text, state:"creating"};
+    drafts.set(peer, entry);
+    changed(peer);
+    try {
+      const channel = invitation || await invite(peer);
+      if (!current(peer,entry)) return;
+      if (!channel?.channel_id) throw new Error("未取得邀请编号");
+      entry.channelId = channel.channel_id;
+      entry.state = "waiting";
+      changed(peer);
+    } catch (e) {
+      if (current(peer,entry)) { entry.state="failed"; entry.error=e.message; changed(peer); }
+    }
+  }
+  async function sync(channels) {
+    await Promise.all([...drafts].map(async ([peer,entry]) => {
+      if (entry.state !== "waiting") return;
+      const channel = channels.find(c => c.channel_id === entry.channelId && c.peer_account_id === peer);
+      if (!channel) return;
+      const state = channelState(channel);
+      if (state === "pending") return;
+      if (state !== "active") {
+        entry.state="cancelled"; changed(peer); return;
+      }
+      entry.state="sending";
+      changed(peer);
+      try {
+        await send(entry.channelId,entry.text);
+        if (current(peer,entry)) {drafts.delete(peer); changed(peer,"sent",entry.text);}
+      } catch (e) {
+        if (current(peer,entry)) {entry.state="failed"; entry.error=e.message; changed(peer);}
+      }
+    }));
+  }
+  return {queue, sync, get:peer => drafts.get(peer), clear:() => drafts.clear(),
+    hasWaiting:() => [...drafts.values()].some(d => d.state === "waiting"),
+    cancel(peer) { if (drafts.get(peer)?.state !== "sending") { drafts.delete(peer); changed(peer); } }};
+}
+
 function scopedKey(name, account) {
   if (!account?.configured || typeof account.url !== "string" || !account.url ||
       typeof account.account_id !== "string" || !account.account_id) return null;
@@ -41,8 +143,8 @@ export const sidebarChannelsKey = account => scopedKey("sidebar-channels", accou
 // execution state belong to their respective endpoints.
 const fields = (row, keys) => Object.fromEntries(keys.filter(k => k in row).map(k => [k, row[k]]));
 const threadFields = ["harness", "thread_id", "title", "updated_at"];
-const channelFields = ["channel_id", "peer_account_id", "channel_mode", "status", "expires_at",
-  "created_at", "updated_at", "my_threads_count", "peer_threads_count", "project_key", "allow_task"];
+const channelFields = ["channel_id", "initiator_id", "peer_id", "peer_account_id", "channel_mode", "status", "expires_at",
+  "created_at", "updated_at", "note", "my_threads_count", "peer_threads_count", "project_key", "allow_task"];
 const memberFields = ["member_id", "thread_id", "harness", "owner_user_id", "display_name", "handle", "status"];
 const prefix = "mesh-harness.sidebar.v1:";
 
@@ -129,7 +231,8 @@ export function contactDirectory(channels, archived, now = Date.now()) {
     if (hidden.has(channel.channel_id)) continue;
     person.connections.push(channel);
     const previous = person.selected && channelState(person.selected, now);
-    if (!previous || (state === "active" && previous !== "active") ||
+    const stamp = c => Date.parse(c.updated_at || c.created_at) || 0;
+    if (!previous || (state === previous && stamp(channel) > stamp(person.selected)) || (state === "active" && previous !== "active") ||
         (state === "pending" && !["active","pending"].includes(previous))) person.selected = channel;
   }
   return [...people.values()];
@@ -159,15 +262,27 @@ export function restoreChannels(storage, account, ids) {
   storeArchive(storage, account, readArchive(storage, account).filter(c => !ids.has(c.channel_id)));
 }
 
-export function invitationFor(c, detail) {
-  if (!c.peer_account_id || !isHistorical(c)) throw new Error("请选择需要重新邀请的历史联系人");
-  if (!Array.isArray(detail?.my_threads) && c.my_threads_count !== 0) throw new Error("暂时无法核对我方绑定，请刷新后重试");
-  const threads = detail?.my_threads ?? [];
-  if (threads.some(t => !t.thread_id || !t.harness)) throw new Error("我方绑定信息不完整，请刷新后重试");
-  return {
-    peer_account_id: c.peer_account_id, channel_mode: c.channel_mode || "chat", project_key: c.project_key,
-    allow_task: c.allow_task === true, threads: threads.map(({thread_id, harness, title}) => ({thread_id, harness, title})),
+export function requestReactivation(channel, api) {
+  if (!channel.channel_id || !channel.peer_account_id || !isHistorical(channel))
+    throw new Error("请选择与原联系人的历史连接");
+  return api("/api/channels/" + encodeURIComponent(channel.channel_id) + "/reactivate", "POST", {});
+}
+
+const messageStates = {
+  queued:"排队中", delivered:"已送达", files_ready:"附件已就绪", agent_done:"已回复", failed:"发送失败",
+};
+
+export function channelMessageParts(message, accountId, peerId, formatTime) {
+  const mine = message.sender_id === accountId;
+  const sent = {
+    mine, name:message.sender_id, body:message.body, files:message.files || message.attachments,
+    meta:[messageStates[message.state] || message.state, formatTime(message.created_at)].filter(Boolean).join(" · "),
   };
+  if (!message.reply) return [sent];
+  const meta = formatTime(message.updated_at || message.created_at);
+  if (message.state === "failed") return [sent, {error:message.reply, meta}];
+  const owner = mine ? peerId : accountId;
+  return [sent, {name:owner ? owner + " 的 Agent" : (mine ? "对方 Agent" : "我方 Agent"), reply:message.reply, meta}];
 }
 
 const historyKey = "mesh-harness.history.v1";
@@ -225,8 +340,8 @@ export const runningTurn = status => ["queued","dispatching","running","native_r
 export const messageSeq = row => row?.message_number ?? row?.seq ?? 0;
 
 function isOwnRow(kind, row, self) {
-  if (kind === "thread") return row.role === "user";
-  if (kind === "contact") return row.sender_id === self;
+  if (kind === "thread" || kind === "guest") return row.role === "user";
+  if (kind === "contact" || kind === "direct") return row.sender_id === self;
   return row.sender_type === "human" && (row.sender_user_id === self || row.sender_user_id === "local");
 }
 
@@ -265,4 +380,28 @@ export function thinkingState(previous, turn, rows, local) {
   const localAnswered = local.some(item => item.echo && reply > item.echo && (!item.turnId || item.turnId === key));
   const answered = !!(freshReply || localAnswered);
   return {key, active, reply, answered, visible: awaitingLocal || (active && !answered)};
+}
+
+export function invitationActions(channel, accountId, viewKind = "contact") {
+  if (channelState(channel) !== "pending") return [];
+  const direction = pendingDirection(channel, accountId);
+  if (direction === "incoming") return ["accept","reject"];
+  if (direction === "outgoing" && viewKind === "contact") return ["revoke"];
+  return [];
+}
+
+export function parseJoinText(raw) {
+  // Only the instruction above the optional purpose line contains pairing credentials.
+  const text = raw.trim().split(/\r?\n备注：/, 1)[0], hubs = new Set();
+  const rest = text.replace(/https?:\/\/[^\s<>"'，。；、（）()【】]+/giu, link => {
+    const url = new URL(link);
+    if (url.username || url.password || url.search || url.hash) throw Error("请输入不含凭据或查询参数的 Hub 地址");
+    hubs.add(url.href.replace(/\/(?:pair-skill|skill)\/?$/,"").replace(/\/+$/,""));
+    return " ";
+  });
+  const codes = new Set(rest.match(/(?<![\w-])(?:mp|inv)_[A-Za-z0-9_-]+/g) || []);
+  if (!codes.size && /^[A-Za-z0-9_-]{1,256}$/.test(text) && !/^(mpg|mph|acc|dev|mp|inv)_/.test(text)) codes.add(text);
+  if (codes.size !== 1 || hubs.size > 1) throw Error("请粘贴一份分享语，或单独输入口令或邀请码");
+  const [code] = codes;
+  return {kind:code.startsWith("mp_") ? "guest" : "channel", code, hub:[...hubs][0] || ""};
 }

@@ -1,6 +1,6 @@
 import { deliveryPolicy } from "../core/mesh-modes.mjs";
 import { getCloudHubConfig } from "./config.mjs";
-import { prepareOutgoingFiles, saveIncomingAttachments, formatAttachmentsBlock } from "./attachments.mjs";
+import { prepareOutgoingFiles, prepareBrowserFiles, saveIncomingAttachments, formatAttachmentsBlock } from "./attachments.mjs";
 
 async function callCloudHub(pathname, { method = "GET", body = null } = {}, cfg = getCloudHubConfig()) {
   if (!cfg) throw new Error("未配置云端协作服务（请设置 LIGHTNING_HUB_URL 与 LIGHTNING_HUB_TOKEN）");
@@ -33,15 +33,31 @@ export async function channelBindings(id) {
   }
 }
 
-export function createChannelInvite({peer_account_id, channel_mode, project_key, allow_task, threads}) {
-  if (typeof peer_account_id !== "string" || !peer_account_id.trim() ||
-      !["chat", "task", "cowork", "handoff"].includes(channel_mode) ||
-      !Array.isArray(threads) || threads.some(t => !t?.thread_id || !t.harness)) {
-    throw Object.assign(new Error("重新邀请需要原联系人、模式和有效的我方绑定会话"), {status:400});
-  }
+function grantList(threads) {
+  if (!Array.isArray(threads)) throw Error("请选择有效的我方会话");
+  return threads.map(t => {
+    if (typeof t?.thread_id !== "string" || !t.thread_id.trim() ||
+        typeof t.harness !== "string" || !t.harness.trim()) throw Error("请选择有效的我方会话");
+    return {thread_id:t.thread_id, harness:t.harness, title:t.title};
+  });
+}
+
+export function setChannelThreads(id, threads) {
+  return callCloudHub("/v1/channels/" + encodeURIComponent(id) + "/threads", {
+    method:"PUT", body:{threads:grantList(threads)}
+  });
+}
+
+export function createChannelInvite({peer_account_id, channel_mode = "chat", project_key, allow_task, threads = [], ttl_sec, note}) {
+  if (peer_account_id != null && typeof peer_account_id !== "string") throw Error("无效的对方账号");
+  if (!["chat","task","cowork","handoff"].includes(channel_mode)) throw Error("无效的频道模式");
+  if (ttl_sec !== undefined && (!Number.isSafeInteger(ttl_sec) || ttl_sec < 0)) throw Error("无效的频道有效期");
+  if (allow_task !== undefined && typeof allow_task !== "boolean") throw Error("无效的任务授权");
+  const peer = peer_account_id?.trim();
   return callCloudHub("/v1/channels", {method:"POST", body:{
-    peer_account_id:peer_account_id.trim(), channel_mode, project_key, allow_task:allow_task === true,
-    threads:threads.map(({thread_id, harness, title}) => ({thread_id, harness, title})),
+    ...(peer ? {peer_account_id:peer} : {generate_invite_token:true}),
+    channel_mode, project_key, allow_task:allow_task ?? ["task","cowork"].includes(channel_mode),
+    threads:grantList(threads), ttl_seconds:ttl_sec, note,
   }});
 }
 
@@ -97,9 +113,10 @@ async function fetchAllRemoteAuthorizedThreads() {
   }
 }
 
-async function cloudMessageFiles(paths, cfg) {
-  if (!paths?.length) return {};
-  const items = await prepareOutgoingFiles(paths, { inlineContent: true });
+async function cloudMessageFiles(paths, attachments, cfg) {
+  const browserFiles = prepareBrowserFiles(attachments ?? []);
+  const items = [...await prepareOutgoingFiles(paths, {inlineContent:true}), ...browserFiles];
+  if (!items.length) return {};
   let checked;
   try {
     checked = await callCloudHub("/v1/sync/check", { method: "POST", body: { hashes: items.map(f => f.sha256) } }, cfg);
@@ -123,7 +140,7 @@ export async function routeMessage(args, sendLocal) {
   const sendRemote = async (channelId, targetThreadId) => {
     const { mode, wake } = deliveryPolicy({ ...args, mode: args.mode || "chat" });
     const cfg = getCloudHubConfig();
-    const files = await cloudMessageFiles(args.files, cfg);
+    const files = await cloudMessageFiles(args.files, args.attachments, cfg);
     return callCloudHub(`/v1/channels/${encodeURIComponent(channelId)}/messages`, {
       method: "POST",
       body: {
@@ -161,4 +178,29 @@ export async function routeMessage(args, sendLocal) {
     }
     throw err;
   }
+}
+
+function acceptOptions({my_thread, allow_task}) {
+  const body = {};
+  if (allow_task !== undefined) {
+    if (typeof allow_task !== "boolean") throw Error("无效的任务授权");
+    body.allow_task = allow_task;
+  }
+  if (my_thread != null) {
+    body.threads = grantList([my_thread]);
+  }
+  return body;
+}
+export const acceptChannel = (id, input) => callCloudHub("/v1/channels/" + encodeURIComponent(id) + "/accept",
+  {method:"POST", body:acceptOptions(input)});
+export const reactivateChannel = (id, {note} = {}) => callCloudHub("/v1/channels/" + encodeURIComponent(id) + "/reactivate",
+  {method:"POST", body:{note}});
+export const revokeChannel = id => callCloudHub("/v1/channels/" + encodeURIComponent(id) + "/revoke",{method:"POST"});
+export function joinChannel(input) {
+  if (typeof input.invite_token !== "string" || !input.invite_token.trim()) throw Error("请输入邀请码");
+  const cfg = getCloudHubConfig();
+  if (!cfg) throw Error("请先在设置中登录邀请码所属的 Hub");
+  if (input.hub_url && String(input.hub_url).replace(/\/+$/,"") !== cfg.url.replace(/\/+$/,""))
+    throw Error("邀请码的 Hub 与当前账号不同，请先切换账号");
+  return callCloudHub("/v1/channels/join",{method:"POST",body:{...acceptOptions(input), invite_token:input.invite_token.trim()}},cfg);
 }

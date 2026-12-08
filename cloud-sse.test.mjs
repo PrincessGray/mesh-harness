@@ -54,7 +54,9 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
     },
   };
 
+  let directoryUpdates = 0;
   const receiver = createCloudSseReceiver({
+    onChannelsChanged: () => { directoryUpdates++; },
     getConfig: () => ({ url: baseUrl, token: "tok_alice" }),
     bridge: fakeBridge,
     reconnectMs: 100,
@@ -76,6 +78,8 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
   assert.equal(receiver.status().connected, true);
   assert.equal(receiver.status().account_id, "alice");
 
+  for (const type of ["channel.invited","channel.accepted","channel.revoked"])
+    sseRes.write("data: "+JSON.stringify({type,payload:{channel_id:"ch_1"}})+"\n\n");
   // 1. Self echo event should be ignored
   sseRes.write(`data: ${JSON.stringify({ type: "channel.message", payload: { msg_id: "m_self", channel_id: "ch_1", sender_id: "alice", body: "my own msg" } })}\n\n`);
   // 2. Peer event with attachment should save file, wake local thread, and patch files_ready + agent_done
@@ -97,6 +101,7 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
     await new Promise((r) => setTimeout(r, 25));
   }
 
+  assert.equal(directoryUpdates, 3);
   assert.equal(woken.length, 1);
   assert.equal(woken[0].harness, "antigravity");
   assert.equal(woken[0].thread, "agy-1");

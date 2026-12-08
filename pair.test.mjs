@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -73,7 +74,10 @@ async function fixture(t) {
         .end(JSON.stringify(obj));
     const url = new URL(req.url, "http://localhost");
     if (url.pathname === "/v1/pair/create") {
+      let raw = "";
+      for await (const part of req) raw += part;
       return send(201, {
+        note: JSON.parse(raw).note ?? "",
         pair_id: "pair_test",
         host_key: "private-host",
         pair_token: "mp_test",
@@ -158,6 +162,7 @@ test("local HTTP binds a stable session, wakes it for guest input, returns its a
     const resp = await request("/api/pair/create", "POST", {
       harness: "codex",
       thread: "原会话",
+      note: "并行验收",
       mode: "cowork",
       hub_url,
     });
@@ -182,6 +187,7 @@ test("local HTTP binds a stable session, wakes it for guest input, returns its a
     assert.equal(state.messages[1].body, "真实回执");
     const list = await (await request("/api/pair")).json();
     assert.equal(list.pairs[0].status, "active");
+    assert.equal(list.pairs[0].note, "并行验收");
     assert.doesNotMatch(JSON.stringify(list), /private-host|mp_test/);
     assert.equal(
       (await request("/api/pair/" + pair.pair_id, "DELETE")).status,
@@ -280,5 +286,30 @@ test("closing an in-flight pair discards the later native answer", async (t) => 
     assert.equal(manager.list()[0].status, "closed");
   } finally {
     manager.close();
+  }
+});
+
+test("existing local host and guest pair rows migrate to empty notes without losing their bindings", async t => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(),"mesh-old-pair-"));
+  t.after(() => rm(dataDir,{recursive:true,force:true}));
+  const options = {dataDir,bridge:{}};
+  createPairHost(options).close();
+  const db = new DatabaseSync(path.join(dataDir, "pairs.sqlite"));
+  db.exec("ALTER TABLE hosted_pairs DROP COLUMN note; ALTER TABLE guest_pairs DROP COLUMN note");
+  db.prepare("INSERT INTO hosted_pairs(pair_id,hub_url,harness,thread_id,mode,title,expires_at,created_at,status) VALUES(?,?,?,?,?,?,?,?,?)")
+    .run("p1","http://localhost","codex","origin","chat","旧会话","2099-01-01","2000-01-01","closed");
+  db.prepare("INSERT INTO guest_pairs(guest_id,owner,pair_id,hub_url,mode,expires_at,created_at,status) VALUES(?,?,?,?,?,?,?,?)")
+    .run("g1","local","p2","http://localhost","chat","2099-01-01","2000-01-01","closed");
+  db.prepare("INSERT INTO guest_bindings VALUES(?,?,?,?)").run("g1","codex","origin","旧会话");
+  db.close();
+  for (let attempt=0; attempt<2; attempt++) {
+    const upgraded = createPairHost(options);
+    try {
+      assert.equal(upgraded.list()[0].note,"");
+      assert.equal(upgraded.list()[0].title,"旧会话");
+      const [guest] = upgraded.listGuests("local");
+      assert.equal(guest.note,"");
+      assert.equal(guest.my_thread.thread_id,"origin");
+    } finally { upgraded.close(); }
   }
 });

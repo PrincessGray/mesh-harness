@@ -51,7 +51,7 @@ async function* events(body) {
       if (!data) continue;
       let event;
       try { event = JSON.parse(data); } catch { continue; }
-      if (event?.type === "channel.message" && event.payload) yield event.payload;
+      if (event?.payload) yield event;
     }
     if (buffer.length > 2 * MAX_INLINE_BYTES) throw new Error("SSE frame too large");
   }
@@ -97,7 +97,7 @@ async function receiveFiles(msg, request, inboxDir, sourceKey, signal) {
 }
 
 export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectMs: retryMs = 2000,
-  pollMs = 1000, onLog = () => {} }) {
+  pollMs = 1000, onLog = () => {}, onChannelsChanged = () => {} }) {
   let current;
   let started = false;
   let health;
@@ -161,7 +161,14 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
         }
         signal.throwIfAborted();
         health = { connected: true, account_id: me, url: config.url, last_error: null };
-        for await (const msg of events(stream.body)) {
+        for await (const event of events(stream.body)) {
+          if (signal.aborted) return;
+          if (["channel.invited", "channel.accepted", "channel.revoked"].includes(event.type)) {
+            onChannelsChanged();
+            continue;
+          }
+          if (event.type !== "channel.message") continue;
+          const msg = event.payload;
           backoff = retryMs;
           if (!msg.msg_id || !msg.channel_id || !msg.sender_id || msg.sender_id === me ||
               ["agent_done", "failed"].includes(msg.state)) continue;

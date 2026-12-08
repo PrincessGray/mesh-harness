@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getCloudHubConfig } from "./config.mjs";
 import {
@@ -45,12 +46,25 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
     pair_id TEXT PRIMARY KEY,hub_url TEXT NOT NULL,host_key TEXT,harness TEXT NOT NULL,thread_id TEXT NOT NULL,
     mode TEXT NOT NULL,title TEXT NOT NULL,expires_at TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL,
     cursor INTEGER NOT NULL DEFAULT 0,pending_seq INTEGER,pending_reply TEXT);`);
+  db.exec(`CREATE TABLE IF NOT EXISTS guest_pairs(
+    guest_id TEXT PRIMARY KEY, owner TEXT NOT NULL, pair_id TEXT NOT NULL, hub_url TEXT NOT NULL, guest_key TEXT,
+    mode TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL)`);
   db.exec("BEGIN IMMEDIATE");
   try {
     if (!db.prepare("PRAGMA table_info(hosted_pairs)").all().some(c => c.name === "explicit_hub"))
       db.exec("ALTER TABLE hosted_pairs ADD COLUMN explicit_hub INTEGER NOT NULL DEFAULT 0");
+    for (const table of ["hosted_pairs", "guest_pairs"]) {
+      const columns = db.prepare("PRAGMA table_info(" + table + ")").all();
+      if (!columns.some(c => c.name === "note"))
+        db.exec("ALTER TABLE " + table + " ADD COLUMN note TEXT NOT NULL DEFAULT ''");
+    }
     db.exec("COMMIT");
   } catch (error) { db.exec("ROLLBACK"); throw error; }
+
+  // Keeping optional local bindings separate preserves existing pair rows across upgrades.
+  db.exec("CREATE TABLE IF NOT EXISTS guest_bindings(guest_id TEXT PRIMARY KEY, harness TEXT NOT NULL, thread_id TEXT NOT NULL, title TEXT NOT NULL)");
+  const guestBinding = db.prepare("SELECT harness,thread_id,title FROM guest_bindings WHERE guest_id=?");
+  const withBinding = row => ({...row, my_thread:guestBinding.get(row.guest_id) ?? null});
   const workers = new Map();
   const lifetime = new AbortController();
   const get = (id) =>
@@ -213,6 +227,7 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
     mode = "chat",
     ttl_sec = 28800,
     title = "",
+    note,
     hub_url,
   }) {
     if (!["chat", "cowork"].includes(mode)) throw new Error("无效的配对模式");
@@ -226,14 +241,14 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
     );
     const issued = await call(url, "/v1/pair/create", {
       method: "POST",
-      body: { mode, ttl_sec, title },
+      body: { mode, ttl_sec, title, note },
       signal: lifetime.signal,
     });
     try {
       lifetime.signal.throwIfAborted();
       db.prepare(
-        `INSERT INTO hosted_pairs(pair_id,hub_url,host_key,harness,thread_id,mode,title,expires_at,created_at,status,explicit_hub)
-       VALUES(?,?,?,?,?,?,?,?,?,'active',?)`,
+        `INSERT INTO hosted_pairs(pair_id,hub_url,host_key,harness,thread_id,mode,title,expires_at,created_at,status,explicit_hub,note)
+       VALUES(?,?,?,?,?,?,?,?,?,'active',?,?)`,
       ).run(
         issued.pair_id,
         url,
@@ -245,6 +260,7 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
         issued.expires_at,
         new Date().toISOString(),
         hub_url != null || !configured ? 1 : 0,
+        issued.note ?? "",
       );
     } catch (err) {
       await call(url, endpoint(issued), {
@@ -259,6 +275,64 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
       pair_token: issued.pair_token,
       share_prompt: issued.share_prompt,
     };
+  }
+  const guestFields = "guest_id,pair_id,hub_url,mode,expires_at,created_at,status,note,'guest' AS role";
+  function expireGuests() {
+    db.prepare("UPDATE guest_pairs SET status='expired', guest_key=NULL WHERE status='active' AND expires_at<=?").run(new Date().toISOString());
+  }
+  function listGuests(owner) {
+    expireGuests();
+    return db.prepare("SELECT " + guestFields + " FROM guest_pairs WHERE owner=? ORDER BY created_at DESC").all(owner).map(withBinding);
+  }
+  async function join({pair_token, hub_url, my_thread}, owner) {
+    if (typeof pair_token !== "string" || !/^mp_[A-Za-z0-9_-]{1,256}$/.test(pair_token)) throw Error("请输入有效的一次性配对口令");
+    const address = hub_url || configuredHub();
+    if (!address) throw Error("请填写分享方的 Hub 地址");
+    const url = hubUrl(address);
+    let local;
+    if (my_thread != null) {
+      const target = await bridge.resolveEndpoint(requiredText(my_thread.harness,"harness"),requiredText(my_thread.thread_id,"thread_id",512));
+      local = [target.harness,target.thread,target.title || my_thread.title || target.thread];
+    }
+    const remote = await call(url, "/v1/pair/join", {method:"POST", body:{pair_token}, signal:lifetime.signal});
+    if (!/^pair_[\w-]+$/.test(remote.pair_id) || !remote.guest_key ||
+        !Number.isFinite(Date.parse(remote.expires_at)) || !["chat","cowork"].includes(remote.mode))
+      throw Error("Hub 未返回有效的配对凭据");
+    const id = "guest_" + randomUUID();
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      db.prepare("INSERT INTO guest_pairs(guest_id,owner,pair_id,hub_url,guest_key,mode,expires_at,created_at,status,note) VALUES(?,?,?,?,?,?,?,?,'active',?)").run(
+        id, owner, remote.pair_id, url, remote.guest_key, remote.mode, new Date(remote.expires_at).toISOString(), new Date().toISOString(), remote.note ?? "");
+      if (local) db.prepare("INSERT INTO guest_bindings VALUES(?,?,?,?)").run(id,...local);
+      db.exec("COMMIT");
+    } catch (error) {
+      if (db.isTransaction) db.exec("ROLLBACK");
+      await call(url, endpoint(remote), {method:"DELETE", key:remote.guest_key}).catch(()=>{});
+      throw error;
+    }
+    return withBinding(db.prepare("SELECT " + guestFields + " FROM guest_pairs WHERE guest_id=?").get(id));
+  }
+  async function guestRequest(id, owner, suffix, options = {}) {
+    expireGuests();
+    const row = db.prepare("SELECT * FROM guest_pairs WHERE guest_id=? AND owner=?").get(id, owner);
+    if (!row) throw Object.assign(Error("找不到这个访客配对"), {status:404});
+    if (row.status !== "active") throw Object.assign(Error("配对已关闭或到期"), {status:410});
+    try {
+      const signal = options.signal ? AbortSignal.any([options.signal,lifetime.signal]) : lifetime.signal;
+      const result = await call(row.hub_url, endpoint(row) + suffix, {...options, key:row.guest_key, signal});
+      if (options.method === "DELETE") closeGuest();
+      return result;
+    } catch (error) {
+      if (!lifetime.signal.aborted && [401,403,404,410].includes(error.status)) {
+        closeGuest();
+        if (options.method === "DELETE") return {closed:true};
+        throw Object.assign(Error("配对已关闭或到期"),{status:410});
+      }
+      throw error;
+    }
+    function closeGuest() {
+      db.prepare("UPDATE guest_pairs SET status='closed',guest_key=NULL WHERE guest_id=?").run(id);
+    }
   }
   async function remove(id) {
     const row = get(id);
@@ -277,7 +351,13 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
     return publicRow(get(id));
   }
   return {
-    create,
+    create, join, listGuests,
+    guestMessages: (id,owner,after,wait,signal) => {
+      if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(wait) || wait < 0 || wait > 30) throw Error("无效的消息游标或等待时间");
+      return guestRequest(id,owner,"/messages?after="+after+"&wait="+wait,{signal});
+    },
+    postGuest: (id,owner,{body,idempotency_key}) => guestRequest(id,owner,"/messages",{method:"POST",body:{body,idempotency_key}}),
+    removeGuest: (id,owner) => guestRequest(id,owner,"",{method:"DELETE"}),
     remove,
     list: () =>
       db
