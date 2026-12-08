@@ -138,6 +138,8 @@ function scopedKey(name, account) {
   return "mesh-harness." + name + ".v1:" + JSON.stringify([account.url.replace(/\/+$/, ""), account.account_id]);
 }
 
+export const archiveKey = account => scopedKey("archived-channels", account);
+
 export const sidebarChannelsKey = account => scopedKey("sidebar-channels", account);
 
 // Persist directory metadata only. Message bodies, invitation keys and live
@@ -219,7 +221,8 @@ export function setPeerPermanent(storage, account, id, permanent) {
   storage.setItem(key, JSON.stringify([...peers]));
 }
 
-export function contactDirectory(channels, now = Date.now()) {
+export function contactDirectory(channels, archived = [], now = Date.now()) {
+  const hidden = new Set(archived.map(c => c.channel_id));
   const people = new Map();
   for (const channel of channels) {
     const peerId = channel.peer_account_id?.trim() || null;
@@ -228,6 +231,7 @@ export function contactDirectory(channels, now = Date.now()) {
     const id = peerId || channel.channel_id;
     if (!people.has(id)) people.set(id, {id, peerId, connections:[], selected:null});
     const person = people.get(id);
+    if (hidden.has(channel.channel_id)) continue;
     person.connections.push(channel);
     const previous = person.selected && channelState(person.selected, now);
     const stamp = c => Date.parse(c.updated_at || c.created_at) || 0;
@@ -235,6 +239,30 @@ export function contactDirectory(channels, now = Date.now()) {
         (state === "pending" && !["active","pending"].includes(previous))) person.selected = channel;
   }
   return [...people.values()];
+}
+
+export function readArchive(storage, account) {
+  const key = archiveKey(account);
+  if (!key) return [];
+  try {
+    const rows = JSON.parse(storage.getItem(key));
+    return Array.isArray(rows) ? rows : [];
+  } catch { return []; }
+}
+
+function storeArchive(storage, account, rows) {
+  const key = archiveKey(account);
+  if (!key) throw new Error("请先确认当前云端账号");
+  storage.setItem(key, JSON.stringify(rows));
+}
+
+export function archiveChannel(storage, account, row) {
+  const rows = readArchive(storage, account).filter(c => c.channel_id !== row.channel_id);
+  storeArchive(storage, account, [...rows, row]);
+}
+
+export function restoreChannels(storage, account, ids) {
+  storeArchive(storage, account, readArchive(storage, account).filter(c => !ids.has(c.channel_id)));
 }
 
 export function requestReactivation(channel, api) {

@@ -1,33 +1,69 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {noteHtml} from "../src/ui/channel-tools.mjs";
-import {directSubtitle,directComposerState,channelStatus,invitationActions,createDirectDrafts,directRoutes,contactInitial,channelPlaceholder,parseJoinText,contactDirectory,readPermanentPeers,setPeerPermanent,createSidebarCache,isHistorical,bindingPair,channelState,requestReactivation,channelMessageParts} from "../src/ui/connections.mjs";
+import {directSubtitle,directComposerState,channelStatus,invitationActions,createDirectDrafts,directRoutes,contactInitial,channelPlaceholder,parseJoinText,contactDirectory,readPermanentPeers,setPeerPermanent,archiveChannel,readArchive,restoreChannels,archiveKey,createSidebarCache,isHistorical,bindingPair,channelState,requestReactivation,channelMessageParts} from "../src/ui/connections.mjs";
 
-test("the contact directory retains ended connections and excludes unusable anonymous invites", () => {
+test("archive namespaces include the Hub and account; signed-out identities cannot share an archive", () => {
+  const acct={url:"https://hub.test",configured:true,account_id:"alice"};
+  assert.equal(archiveKey(acct),archiveKey({...acct,url:acct.url+"/"}));
+  assert.notEqual(archiveKey(acct),archiveKey({...acct,account_id:"bob"}));
+  assert.notEqual(archiveKey(acct),archiveKey({...acct,url:"https://other.test"}));
+  assert.equal(archiveKey({...acct,configured:false}),null);
+});
+
+test("archive persists by identity, deduplicates entries and restores one or all without affecting other users", () => {
+  const data = new Map();
+  const storage = {getItem:k => data.get(k) ?? null, setItem:(k,v) => data.set(k,v)};
+  const alice = {configured:true,url:"https://hub.test",account_id:"alice"};
+  const bob = {...alice,account_id:"bob"};
+  const one = {channel_id:"ch_1",mine:"Codex · 我的世界",theirs:"Claude · backend"};
+  const two = {...one,channel_id:"ch_2"};
+  for (const row of [one,two,one]) archiveChannel(storage,alice,row);
+  assert.deepEqual(readArchive(storage,{...alice}),[two,one]);
+  assert.deepEqual(readArchive(storage,bob),[]);
+  archiveChannel(storage,bob,one);
+  restoreChannels(storage,alice,new Set(["ch_2"]));
+  assert.deepEqual(readArchive(storage,alice),[one]);
+  restoreChannels(storage,alice,new Set(["ch_1","ch_2"]));
+  assert.deepEqual(readArchive(storage,alice),[]);
+  assert.deepEqual(readArchive(storage,bob),[one]);
+});
+
+test("contacts survive archiving every connection; only usable anonymous invitations appear", () => {
   const rows = [
-    ...["expired","revoked","closed"].map(status => ({channel_id:status,peer_account_id:"bob",status})),
+    {channel_id:"one",peer_account_id:"bob",status:"revoked"},
+    {channel_id:"two",peer_account_id:"bob",status:"expired"},
     {channel_id:"anon",status:"pending"},
     {channel_id:"stale",status:"pending",expires_at:"2000-01-01"},
     {channel_id:"discard",status:"revoked"},
   ];
-  const [bob, invite, ...others] = contactDirectory(rows);
-  assert.equal(bob.id,"bob");
-  assert.deepEqual(bob.connections,rows.slice(0,3));
-  assert.equal(invite.selected,rows[3]);
-  assert.deepEqual(others,[]);
+  const people = contactDirectory(rows, rows.slice(0,2));
+  assert.deepEqual(people.map(p => p.id), ["bob","anon"]);
+  assert.equal(people[0].selected,null);
+  assert.deepEqual(people[0].connections,[]);
+  assert.equal(people[1].selected,rows[2]);
+  const mixed=contactDirectory([...rows,{channel_id:"three",status:"active",peer_account_id:"bob"}],[rows[0]]);
+  assert.deepEqual(mixed[0].connections.map(c=>c.channel_id),["two","three"]);
+  assert.equal(mixed[0].selected.channel_id,"three");
 });
 
-test("cached channels remain visible with a previous version's archive in localStorage", () => {
+test("cached channels honor a previous version's archive and reappear on restore", () => {
   const account = {configured:true,url:"https://hub.test",account_id:"alice"};
   const legacyKey = 'mesh-harness.archived-channels.v1:["https://hub.test","alice"]';
   const row = {channel_id:"ch_old",peer_account_id:"bob",status:"revoked"};
   const data = new Map([[legacyKey,JSON.stringify([{channel_id:"ch_old",peer:"bob"}])]]);
-  const cache = createSidebarCache({getItem:key => data.get(key),setItem:(key,value) => data.set(key,value)});
+  const storage = {getItem:key => data.get(key),setItem:(key,value) => data.set(key,value)};
+  const cache = createSidebarCache(storage);
   cache.saveChannels(account,[row]);
-  assert.deepEqual(contactDirectory(cache.channels(account))[0].connections,[row]);
+  const contacts = () => contactDirectory(cache.channels(account),readArchive(storage,account));
+  assert.equal(contacts()[0].id,"bob");
+  assert.deepEqual(contacts()[0].connections,[]);
+  restoreChannels(storage,account,new Set([row.channel_id]));
+  assert.deepEqual(contacts()[0].connections,[row]);
+  assert.deepEqual(channelStatus(contacts()[0].selected,"alice"),{label:"已结束",tone:"neutral"});
 });
 
-test("permanent contacts persist by account and Hub", () => {
+test("permanent contacts persist by account and Hub, independently of archived channels", () => {
   const data=new Map();
   const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
   const alice={configured:true,url:"https://hub.test",account_id:"alice"};
@@ -38,8 +74,10 @@ test("permanent contacts persist by account and Hub", () => {
   assert.equal(readPermanentPeers(storage,{...alice,url:"https://other.test"}).size,0);
   assert.throws(()=>setPeerPermanent(storage,alice,"",true));
   assert.throws(()=>setPeerPermanent(storage,{...alice,configured:false},"bob",true));
+  archiveChannel(storage,alice,{channel_id:"old",peer:"bob"});
   setPeerPermanent(storage,alice,"bob",false);
   assert.equal(readPermanentPeers(storage,alice).size,0);
+  assert.equal(readArchive(storage,alice).length,1);
 });
 
 test("binding labels distinguish both sides, unbound sessions, and unreadable grants", () => {
