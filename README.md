@@ -6,7 +6,7 @@
 
 **100% 本地优先、零第三方依赖的多端 Agent 协作枢纽**
 
-把本机已安装的 **Codex · Antigravity · DeepSeek (DSH) · WorkBuddy · 豆包** 连成一张协作网  
+把本机已安装的 **Codex · Antigravity · DeepSeek (DSH) · WorkBuddy · 豆包** 等多个 AI 客户端连成一张协作网（持续扩展更多 Harness）  
 本地多端派活自动回流 · 本机 & 跨设备多人多 Agent 群聊 · 一次性口令免安装配对
 
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.22-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -62,9 +62,9 @@ npx github:PrincessGray/mesh-harness start
 
 ## ✨ 核心场景一览
 
-### 1. 本机 5 端统一控制台 & 跨端派活自动回流
+### 1. 本机多端统一控制台 & 跨端派活自动回流
 
-打开 `http://127.0.0.1:4321/`，默认纯本地界面，无需账号即可统一浏览和回复 5 端会话；在任意原生客户端里直接用自然语言派活，对方干完结果自动送回原发起会话：
+打开 `http://127.0.0.1:4321/`，默认纯本地界面，无需账号即可统一浏览和回复各端会话；在任意原生客户端里直接用自然语言派活，对方干完结果自动送回原发起会话：
 
 - **`chat`（问答）**：同步问答；目标会话忙碌时自动拉起**只读完整历史分支**，不打断、不污染主会话；
 - **`task` / `cowork`（异步派活）**：后台执行，完成后自动回流唤醒发起会话，支持审批感知与断点查询；
@@ -107,7 +107,7 @@ npx github:PrincessGray/mesh-harness start
 
 ---
 
-## 🧩 支持的客户端
+## 🧩 已适配的 Harness（持续扩展中）
 
 | 客户端 | 接入方式 | 能力支持 |
 | :--- | :--- | :--- |
@@ -116,6 +116,7 @@ npx github:PrincessGray/mesh-harness start
 | **DeepSeek (DSH)** | 原生热加载插件（工具名 `mesh_send_message`） | 读写历史、派活回流、新建会话、审批感知、群聊/跨端 |
 | **豆包 (Doubao)** | 官方 CLI（按需检测） | 读写历史、异步新建会话自动回流、群聊/跨端 |
 | **WorkBuddy** | 本地会话索引 + CLI（按需检测） | 读写历史、任务恢复与回执校验、群聊/跨端 |
+| **更多 Harness…** | 统一适配器接口 + MCP | 架构开放，欢迎 PR 接入 Claude Code、Cursor 等任意客户端 |
 
 ---
 
@@ -131,7 +132,7 @@ mesh-harness/
 │   ├── mcp.mjs              # stdio MCP 服务入口
 │   ├── setup.mjs            # 多宿主一键安装配置器
 │   ├── runtime.mjs          # 端口顺延发现与运行态凭据
-│   ├── core/                # 统一路由器、5 端适配器、群聊引擎、turn 生命周期
+│   ├── core/                # 统一路由器、多端适配器、群聊引擎、turn 生命周期
 │   ├── cloud/               # 自托管云端协作、SSE、跨端群聊、一次性配对
 │   ├── transport/           # HTTP / MCP 传输层
 │   └── ui/                  # 零构建独立 Web 控制台与厂商图标
