@@ -17,7 +17,7 @@ async function setup(t, branchRunner=async()=>"只读回复") {
  const annotations=path.join(root,"annotations");
  await fs.mkdir(annotations);await fs.writeFile(path.join(annotations,a+".pbtxt"),'title:"平台设计"');
  const wires=[];
- const options={codexHome,brainDir,dshHome:path.join(root,"dsh"),branchRunner,pollMs:10,queueRunner:async req=>{wires.push(req);return {exitCode:0};}};
+ const options={defaultWorkspace:path.join(root,"fallback"),codexHome,brainDir,dshHome:path.join(root,"dsh"),branchRunner,pollMs:10,queueRunner:async req=>{wires.push(req);return {exitCode:0};}};
  const set=new Set();
  function hub(overrides = {}){const h=createAgentHub({...options,...overrides, workbuddyHome:root, doubaoUserData:"", workbuddyExecutable:"", doubaoCli:"",doubaoExecutable:""});set.add(h);return h;}
  function worker(){const p=createAntigravityAdapter(options);set.add(p);return p;}
@@ -31,14 +31,14 @@ test("antigravity createThread queues through desktop sidecar and returns the ne
   const createdId="99999999-9999-4999-8999-999999999999";
   let seen=null;
   await p.pump(f.inbox); // heartbeat online
-  const pending=h.createThread({harness:"antigravity",title:"新调研",model:"flash",message:"开始排查"});
+  const pending=h.createThread({harness:"antigravity",cwd:f.root,title:"新调研",model:"flash",message:"开始排查"});
   await new Promise(r=>setTimeout(r,30));
   await p.pump(f.inbox,async req=>{seen=req;return createdId;});
   const res=await pending;
   assert.equal(res.harness,"antigravity");
   assert.equal(res.thread_id,createdId);
   assert.equal(res.title,"新调研");
-  assert.deepEqual(seen,{title:"新调研",model:"flash",prompt:"开始排查"});
+  assert.deepEqual(seen,{cwd:f.root,title:"新调研",model:"flash",prompt:"开始排查"});
 });
 test("a tracked Antigravity creation returns its first native response without sending its prompt twice",async t=>{
   const f=await setup(t), h=f.hub(), p=f.worker();
@@ -49,9 +49,9 @@ test("a tracked Antigravity creation returns its first native response without s
   await fs.mkdir(dir,{recursive:true});await fs.writeFile(path.join(f.annotations,id+".pbtxt"),'title:"新建"');
   let prompts=0;
   const create=async req=>{
-    assert.equal(req.prompt,message);prompts++;
+    assert.equal(req.prompt,"来源：codex / fixture\n\n"+message);prompts++;
     await fs.writeFile(path.join(dir,"transcript.jsonl"),[
-      JSON.stringify({type:"USER_INPUT",content:message}),JSON.stringify({type:"PLANNER_RESPONSE",content:"最终回复",status:"DONE"})
+      JSON.stringify({type:"USER_INPUT",content:req.prompt}),JSON.stringify({type:"PLANNER_RESPONSE",content:"最终回复",status:"DONE"})
     ].join("\n")+"\n");
     return id;
   };

@@ -72,14 +72,15 @@ export function createLivePump(ctx,options){
           return;
         }
       }
-      await dir.resolveThread(row.thread);
+      // A newly created native session can predate its first on-disk catalogue entry.
+      if(row.mode!=="create")await dir.resolveThread(row.thread);
       const state=await ctx.sessionController.state({sessionId:row.thread},signal);
       if(state.running || state.pendingInput?.length)return;
       signal.throwIfAborted();
       if(!owned.get(row.id,owner))return;
       db.prepare("UPDATE turns SET status='native_running',updated=? WHERE id=?").run(new Date().toISOString(),row.id);
       const result=await ctx.sessionController.prompt({sessionId:row.thread,requestId:row.id,mode:"queue",
-        content:[{type:"text",text:routeHeader(JSON.parse(row.route))+"\n\n"+row.body}]},signal);
+        content:[{type:"text",text:row.mode==="create" ? row.body : routeHeader(JSON.parse(row.route))+"\n\n"+row.body}]},signal);
       if(!result?.accepted)throw Error("DSH 拒绝接收这条消息");
       if(!closing)db.prepare("UPDATE live_deliveries SET admitted=1 WHERE id=? AND owner=?").run(row.id,owner);
     }catch(e){
@@ -100,18 +101,33 @@ export function createLivePump(ctx,options){
     const creation=db.prepare("UPDATE empty_sessions SET state='creating' WHERE rowid=(SELECT rowid FROM empty_sessions WHERE home=? AND state='queued' ORDER BY rowid LIMIT 1) RETURNING *").get(home);
     if (creation) {
       try {
-        const result=await ctx.sessionController.create({sessionId:creation.session_id});
+        let workspaceId;
+        if(creation.cwd){
+          const existing=ctx.workspaceRegistry.list().find(w=>w.path && homeKey(w.path)===homeKey(creation.cwd));
+          const workspace=existing ?? await ctx.workspaceRegistry.create(creation.cwd);
+          if(!workspace?.id)throw Error("DSH 未确认创建请求的工作区");
+          workspaceId=workspace.id;
+        }
+        const result=await ctx.sessionController.create({sessionId:creation.session_id,...(workspaceId && {workspaceId})});
         if(result.sessionId!==creation.session_id) throw Error("DSH 返回的会话标识不一致");
         // The group display name is durable even on hosts without the native rename service.
         if (creation.title && typeof ctx.sessionController.rename==="function")
           try { await ctx.sessionController.rename({sessionId:result.sessionId,title:creation.title}); } catch { /* Native title is optional. */ }
         db.prepare("UPDATE empty_sessions SET state='created' WHERE home=? AND request_id=?").run(home,creation.request_id);
       } catch(e) {
-        db.prepare("UPDATE empty_sessions SET state='failed',error=? WHERE home=? AND request_id=?").run(String(e.message||e).slice(0,400),home,creation.request_id);
+        const error=String(e.message||e).slice(0,400);
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          db.prepare("UPDATE empty_sessions SET state='failed',error=? WHERE home=? AND request_id=?").run(error,home,creation.request_id);
+          if(creation.turn_id) db.prepare("UPDATE turns SET status='failed',error=?,updated=? WHERE id=?").run(error,new Date().toISOString(),creation.turn_id);
+          db.exec("COMMIT");
+        } catch(writeError) { db.exec("ROLLBACK"); throw writeError; }
       }
     }
     const rows=db.prepare(`SELECT t.*,d.admitted FROM live_deliveries d JOIN turns t ON t.id=d.id
-      WHERE d.home=? AND (d.owner=? OR d.lease<?) AND t.status IN ('native_queued','native_running','awaiting_approval','awaiting_input')
+      WHERE d.home=? AND (d.owner=? OR d.lease<?)
+      AND (t.mode!='create' OR EXISTS(SELECT 1 FROM empty_sessions e WHERE e.turn_id=t.id AND e.state='created'))
+      AND t.status IN ('native_queued','native_running','awaiting_approval','awaiting_input')
       AND NOT EXISTS(SELECT 1 FROM turns p WHERE p.thread=t.thread AND p.rowid<t.rowid AND p.status IN ('native_queued','native_running','queued','running','awaiting_approval','awaiting_input'))
       ORDER BY d.lease,t.rowid LIMIT 16`).all(home,owner,time);
     await Promise.all(rows.map(async row=>{

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import vm from "node:vm";
+import { openGroupEditor } from "../src/ui/group-editor.mjs";
 import { createBridgeHttpServer } from "../src/server.mjs";
 
 test("account and cloud controls start hidden until confirmed, including with a cached account",async()=>{
@@ -22,6 +23,45 @@ test("account and cloud controls start hidden until confirmed, including with a 
   for(const id of ["accountBtn","activeChannels","openPairStrip","openPairBtnTop","contactConns","permanentSection"])
     assert.match(html,new RegExp('id="'+id+'" data-cloud-only'));
   assert.match(html,/data-tab="messages">群聊/);
+});
+
+test("group editor sends an optional workspace for blank Codex and DeepSeek members", async () => {
+  const elements = new Map();
+  const classList = { add() {}, toggle() {} };
+  function $(id) {
+    if (!elements.has(id)) elements.set(id, {
+      value: "", classList, closest: $,
+      querySelector: $, reportValidity: () => true,
+    });
+    return elements.get(id);
+  }
+  let request;
+  await openGroupEditor(null, {
+    $, esc: String, icon: String, me: "local", names: { codex: "Codex", deepseek: "DSH" },
+    openPage(_kind, _title, html) {
+      assert.match(html, /工作目录（可选）/);
+      return { options: [] };
+    },
+    directory: () => [], peers: () => [], current: () => true,
+    bindDrop() {}, refreshRooms() {}, enter() {},
+    api(_url, _method, body) { request = body; return { room_id: "group" }; },
+  });
+  $("roomTitle").value = "本地群";
+  for (const harness of ["codex", "deepseek"]) {
+    $("newHarness").value = harness;
+    $("newHarness").onchange?.();
+    assert.notEqual($("newCwd").closest("label").hidden, true);
+    for (const cwd of ["   ", " /projects/demo "]) {
+      $("newCwd").value = cwd;
+      $("newDraft").onclick();
+    }
+  }
+  await $("createGroup").onclick();
+  assert.deepEqual(request.members.map(({ harness, ...m }) =>
+    [harness, Object.hasOwn(m, "cwd"), m.cwd]), [
+    ["codex", false, undefined], ["codex", true, "/projects/demo"],
+    ["deepseek", false, undefined], ["deepseek", true, "/projects/demo"],
+  ]);
 });
 
 test("dashboard routes serve the packaged UI, its modules and icons", async t => {

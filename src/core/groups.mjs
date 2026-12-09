@@ -584,10 +584,10 @@ export function createGroups({
         throw Error("此宿主暂不支持新建空白会话，请选择已有会话");
       if (
         kind === "new" &&
-        host === "codex" &&
-        (!row.cwd || !path.isAbsolute(row.cwd))
+        row.cwd != null && row.cwd !== "" &&
+        (typeof row.cwd !== "string" || !path.isAbsolute(row.cwd))
       )
-        throw Error("新建 Codex 会话需要工作目录绝对路径");
+        throw Error("工作目录应为绝对路径");
       return {
         ...row,
         kind,
@@ -611,7 +611,7 @@ export function createGroups({
           }
           const result = await bridge.createThread({
             harness: m.harness,
-            cwd: m.cwd,
+            ...(m.cwd ? { cwd: m.cwd } : {}),
             title: m.display_name,
             request_id: m.member_id,
             open_desktop: false,

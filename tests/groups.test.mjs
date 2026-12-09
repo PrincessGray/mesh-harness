@@ -505,20 +505,33 @@ test("HTTP member management, empty native creation, status fields and dissoluti
     display_name: "开发",
     handle: "dev",
   };
-  assert.equal(
-    (await call("", "POST", { title: "新群", members: [blank] })).status,
-    400,
-  );
+  for (const harness of ["codex", "deepseek"]) {
+    const invalid = await call("", "POST", {
+      title: "新群", members: [{ ...blank, harness, cwd: "relative/path" }],
+    });
+    assert.equal(invalid.status, 400);
+    assert.match(invalid.data.error, /绝对路径/);
+  }
   assert.equal(created.length, 0);
   const r = await call("", "POST", {
     title: "新群",
-    members: [{ ...blank, cwd: os.tmpdir() }],
+    members: [blank],
   });
   assert.equal(r.status, 201);
   assert.equal(created.length, 1);
+  assert.equal(Object.hasOwn(created[0], "cwd"), false);
   assert.equal(created[0].empty, true);
   assert.equal(created[0].message, undefined);
   const p = "/" + r.data.room_id;
+  for (const [handle, cwd] of [["dsh-default", ""], ["dsh-project", os.tmpdir()]]) {
+    const result = await call(p + "/members", "POST", {
+      kind: "new", harness: "deepseek", display_name: handle, handle, cwd,
+    });
+    assert.equal(result.status, 201);
+    assert.equal(created.at(-1).harness, "deepseek");
+    if (cwd) assert.equal(created.at(-1).cwd, cwd);
+    else assert.equal(Object.hasOwn(created.at(-1), "cwd"), false);
+  }
   const added = await call(p + "/members", "POST", {
     ...members[1],
     kind: "existing",

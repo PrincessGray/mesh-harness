@@ -66,7 +66,7 @@ export function createCodexBridge(options = {}) {
         db.exec("PRAGMA busy_timeout=3000");
         const columns = new Set(db.prepare("PRAGMA table_info(threads)").all().map(col => col.name));
         if (columns.has("id")) {
-          const fields = ["id","name","title","updated_at","archived","archived_at","source","thread_source"].filter(col => columns.has(col));
+          const fields = ["id","name","title","updated_at","archived","archived_at","source","thread_source","cwd"].filter(col => columns.has(col));
           for (const row of db.prepare("SELECT " + fields.join(",") + " FROM threads").iterate()) {
             const indexed = map.get(row.id);
             const internal = ["guardian_review","subagent"].includes(row.thread_source) ||
@@ -74,7 +74,7 @@ export function createCodexBridge(options = {}) {
             const time = Number(row.updated_at) * 1000;
             const updated = time > 0 && time < 8.64e15 ? new Date(time).toISOString() : "";
             map.set(row.id, {
-              id: row.id, thread_name: row.name || indexed?.thread_name || row.title,
+              id: row.id, cwd: row.cwd || indexed?.cwd, thread_name: row.name || indexed?.thread_name || row.title,
               updated_at: [updated, indexed?.updated_at || ""].sort().at(-1),
               internal, archived: row.archived_at != null || (row.archived == null ? indexed?.archived : /^(?:1|true)$/i.test(String(row.archived))),
             });
@@ -149,14 +149,32 @@ export function createCodexBridge(options = {}) {
     return {...metadata,threads:activeDirectory(entries),known:rows,archived};
   }
 
-  async function resolveThread(reference) {
+  async function workspaceFromRollout(id) {
+    const file = findRolloutFile(id);
+    if (!file) return;
+    const stream = await fs.open(file, "r");
+    try {
+      for await (const line of stream.readLines()) {
+        let entry;
+        try { entry = JSON.parse(line); } catch { return; }
+        if (entry.type === "session_meta" && entry.payload?.id === id && typeof entry.payload.cwd === "string" && path.isAbsolute(entry.payload.cwd))
+          return entry.payload.cwd;
+        return;
+      }
+    } finally { await stream.close(); }
+  }
+
+  async function resolveThread(reference, {workspace = false} = {}) {
     const data=await catalog();
     const value=String(reference||"").trim();
     if(uuid.test(value) && !data.known.some(r=>r.id.toLowerCase()===value.toLowerCase()) && !data.archived.has(value.toLowerCase()) && findRolloutFile(value)) {
-      return {id:value,thread_name:null,...activeDirectory([{thread_id:value}])[0]};
+      return {id:value,thread_name:null,...(workspace && {cwd:await workspaceFromRollout(value)}),...activeDirectory([{thread_id:value}])[0]};
     }
     const row=resolveActive(data.threads,reference);
-    return {...row,id:row.thread_id,thread_name:row.title};
+    if (!workspace) return {...row,id:row.thread_id,thread_name:row.title};
+    const cached = data.known.find(r => r.id === row.thread_id)?.cwd;
+    const cwd = typeof cached === "string" && path.isAbsolute(cached) ? cached : await workspaceFromRollout(row.thread_id);
+    return {...row,id:row.thread_id,thread_name:row.title,cwd};
   }
 
   async function listThreads({query="",limit,offset=0,include_internal=false}={}) {

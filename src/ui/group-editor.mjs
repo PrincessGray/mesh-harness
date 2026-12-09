@@ -68,8 +68,8 @@ export async function openGroupEditor(room, ui) {
       ) +
       field(
         "newCwd",
-        "Codex 工作目录",
-        '<input id="newCwd" placeholder="已有目录的绝对路径">',
+        "工作目录（可选）",
+        '<input id="newCwd" placeholder="留空使用默认工作区，或填写绝对路径">',
       ) +
       '</div><button class="btn" id="newDraft">添加空白会话</button><p class="hint">Codex 和 DSH 可创建空白会话；其他端可在上方选择已有会话。</p></details></div>' +
       '<details class="group-disclosure" id="advancedGroup"><summary>高级协作规则</summary>' +
@@ -387,19 +387,11 @@ export async function openGroupEditor(room, ui) {
       paintMembers();
     }
   };
-  $("newHarness").onchange = () => {
-    $("newCwd").closest("label").hidden = $("newHarness").value !== "codex";
-  };
   $("newDraft").onclick = () => {
     const harness = $("newHarness").value,
       cwd = $("newCwd").value.trim();
-    if (harness === "codex" && !cwd) {
-      err("请填写 Codex 工作目录");
-      $("newCwd").focus();
-      return;
-    }
     err("");
-    add({ harness, cwd }, "new");
+    add(cwd ? { harness, cwd } : { harness }, "new");
   };
   $("userChips").onclick = (e) => {
     const id = e.target.closest("[data-peer]")?.dataset.peer;

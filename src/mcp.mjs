@@ -120,7 +120,7 @@ async function dispatchTool(name, args = {}) {
   }
   if (alias === "create_thread") {
     args=withRuntimeSource(args,"source_harness");
-    const remote = await tryRemoteCall("POST", "/api/threads", args);
+    const remote = await tryRemoteCall("POST", "/api/threads", args, caller);
     return remote ?? localHub.createThread(args);
   }
   if (alias === "read_thread") {

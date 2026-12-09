@@ -51,7 +51,7 @@ export function dshDirectory(home){
         const title=meta.rows?.title?.val||meta.rows?.turnOutline?.val?.turns?.[0]?.prompt||"";
         rows.push({harness:"deepseek",thread_id:id,title:typeof title==="string"?title:"",updated_at:(await stat(file)).mtime.toISOString(),
           archived:false, preset:meta.rows?.agentPreset?.val || header.agentPreset, parent, placeholder, queued, model:meta.rows?.modelSelection?.val?.lastUsed, internal:Boolean(header.origin==="subagent" || meta.rows?.subagent?.val?.identity || meta.identity?.delegationDepth>0),
-          cwd:meta.identity?.cwd||cwdById.get(shortId(id)),file});
+          cwd:[meta.identity?.cwd,cwdById.get(shortId(id)),header.cwd].find(p=>typeof p==="string" && path.isAbsolute(p)),file});
       }
     }
     const parents=new Map(rows.filter(r=>nativeId(r.parent)).map(r=>[shortId(r.thread_id),shortId(r.parent)]));

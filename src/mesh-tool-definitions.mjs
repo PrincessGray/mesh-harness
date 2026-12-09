@@ -128,16 +128,16 @@ export const TOOLS = [
   },
   {
     name: "create_thread",
-    description: "在 codex、antigravity 或已登录官方 CLI 的 doubao 新建会话并发送首条消息。WorkBuddy 或缺少 CLI 的豆包返回 manual_required，open_desktop=true 可打开客户端或官网入口。" + returnInstruction,
+    description: "在 codex、antigravity、已连接插件的 deepseek 或已登录官方 CLI 的 doubao 新建会话并发送首条消息。WorkBuddy 或缺少 CLI 的豆包返回 manual_required，open_desktop=true 可打开客户端或官网入口。" + returnInstruction,
     inputSchema: {
       type: "object", additionalProperties: false, required: ["harness", "message"],
       properties: {
-        harness: { type: "string", enum: ["codex", "antigravity", "workbuddy", "doubao"] },
+        harness: { type: "string", enum: ["codex", "antigravity", "deepseek", "workbuddy", "doubao"] },
         source_harness: { type: "string", enum: HARNESS_ENUM, description: "发起宿主，与 source_thread 成对提供。客户端已绑定原生身份时自动填写。" },
         source_thread: { type: "string", description: "发起会话的标题或 ID。结果送回这条会话。" },
         wake_on_return: { type: "boolean", description: "已绑定来源的异步创建默认 true。false 只保留账本结果；同步等待或无来源不回流。" },
-        cwd: { type: "string", description: "Codex 必填：已有工作目录的绝对路径。" },
-        message: { type: "string", minLength: 1, description: "首条用户消息。" },
+        cwd: { type: "string", description: "可选，已有目录的绝对路径。支持工作区的宿主优先沿用发起会话目录，否则使用 AGENT_MESH_DEFAULT_WORKSPACE 或 ~/.mesh-harness/workspace。" },
+        message: { type: "string", minLength: 1, description: "首条用户消息。识别到发起会话时自动附上来源。" },
         title: { type: "string", minLength: 1, description: "可选会话标题。" },
         model: { type: "string", minLength: 1, description: "Antigravity 可选 flash / pro 等模型。豆包支持官方 CLI 的模型 ID 或可唯一匹配的名称，可用 doubao model list 查看。" },
         wait: { type: "boolean", default: false, description: "豆包默认后台创建并返回 turn_id，绑定来源时新 thread_id 与完整回复自动送回。豆包传 true 同步等首条回复；其他宿主沿用原有创建行为。" },

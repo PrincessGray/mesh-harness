@@ -113,3 +113,31 @@ test("setup.mjs restarts installed hosts when restart=true and skips in dry-run"
   assert.deepEqual(dryCalls, []);
   assert.equal(dry.restarts.every((x) => x.status === "skipped" && x.reason === "dry_run"), true);
 });
+
+test("setup reports Antigravity's global MCP grant without changing global permissions", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mesh-permissions-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, ".gemini", "config");
+  const configFile = path.join(dir, "config.json");
+  const rule = "mcp(agent-mesh/*)";
+  const setup = (dryRun = false) => runSetup({ homeDir: home, env: {}, dryRun }).notes;
+  assert.deepEqual(setup(true), []); // Host absent.
+  fs.mkdirSync(dir, { recursive: true });
+  assert.match(setup(false).join("\n"), /\/permissions.*全局.*mcp\(agent-mesh\/\*\)/);
+  assert.equal(fs.existsSync(configFile), false);
+  for (const [raw, expectedNote] of [
+    [JSON.stringify({ userSettings: { globalPermissionGrants: { allow: [rule] } } }), false],
+    [JSON.stringify({ userSettings: { globalPermissionGrants: { allow: ["mcp(*)"] } } }), false],
+    [JSON.stringify({ userSettings: { globalPermissionGrants: { ask: [rule], allow: ["mcp(agent-mesh/list_threads)"] } } }), true],
+    ["{invalid", true],
+  ]) {
+    fs.writeFileSync(configFile, raw);
+    for (const dryRun of [true, false]) {
+      const notes = setup(dryRun);
+      assert.equal(notes.length, Number(expectedNote));
+      if (expectedNote) assert.match(notes[0], /\/permissions.*mcp\(agent-mesh\/\*\)/);
+      assert.equal(fs.readFileSync(configFile, "utf8"), raw);
+    }
+  }
+  assert.equal(fs.existsSync(configFile + ".before-agent-mesh.bak"), false);
+});

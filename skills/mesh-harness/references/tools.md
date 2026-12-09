@@ -20,7 +20,9 @@
 ## `create_thread`
 - 参数：`{ harness, message, cwd?, title?, model?, open_desktop?, wait?, timeout_sec?, source_harness?, source_thread?, wake_on_return? }`
 - 绑定来源的异步创建会将新会话 ID 和完整回复自动送回原会话。默认开启；显式关闭、同步等待或没有来源时不回流。
-- Codex 必填 `cwd`，Antigravity 可选 `model`。两端创建会话后返回 `thread_id`。
+- 支持工作区的宿主优先使用显式 `cwd`。省略时继承发起会话的工作区；来源没有可用工作区时使用 `~/.mesh-harness/workspace`（可用 `AGENT_MESH_DEFAULT_WORKSPACE` 指定其他目录）。
+- 来源会话可识别时，首条消息会带上 `来源：<宿主> / <会话>`。正文已有来源头时保留原文。
+- Antigravity 可选 `model`。Codex 与 Antigravity 创建会话后返回 `thread_id`。
 - 豆包目录校验通过后默认后台创建（`wait:false`）。绑定来源时，完成后自动送回 `thread_id` 与完整 `reply`。未绑定来源或关闭回流时，可凭 `turn_id` 用 `get_turn_status` 查结果。可选 `model` 使用 `doubao model list` 中的模型 ID 或唯一名称。
 - 豆包 `wait:true` 等待首条回复，成功返回 `created`。默认等 900 秒，可设 `timeout_sec`；`wait_timed_out:true` 时继续查原轮次。遇到 `delivery_uncertain` 请先核对原生历史，避免重复创建。
 

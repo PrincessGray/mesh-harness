@@ -2,6 +2,8 @@ import {DatabaseSync} from "node:sqlite";
 import {existsSync} from "node:fs";
 import {readdir,readFile,stat} from "node:fs/promises";
 import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {readAntigravityProjects} from "./antigravity-projects.mjs";
 import {activeDirectory,uuid} from "../addresses.mjs";
 
 // CascadeTrajectorySummary.annotations (15) contains title (1) and archived (4).
@@ -38,7 +40,26 @@ function nativeSummary(raw) {
   return {archived,title};
 }
 
-function nativeIndex(root) {
+function workspaceFromUris(raw) {
+  if (!raw) return;
+  let uris;
+  try { uris=JSON.parse(raw); } catch { return; }
+  if (!Array.isArray(uris)) return;
+  for (const uri of uris) {
+    if (typeof uri !== "string" || uri.includes("\0")) continue;
+    try {
+      let folder = uri;
+      if (uri.startsWith("file:")) {
+        const url = new URL(uri);
+        if (url.hostname && url.hostname !== "localhost") continue;
+        folder = fileURLToPath(url);
+      }
+      if (path.isAbsolute(folder) && !folder.includes("\0")) return path.normalize(folder);
+    } catch { /* Ignore non-local or invalid workspace URIs. */ }
+  }
+}
+
+function nativeIndex(root,workspace) {
   const entries=new Map(), archived=new Set();
   const file=path.join(root,"conversation_summaries.db");
   if(!existsSync(file))return {entries,archived};
@@ -47,12 +68,13 @@ function nativeIndex(root) {
     const columns=table=>db.prepare("PRAGMA table_info("+table+")").all().map(c=>c.name);
     const fields=columns("conversation_summaries");
     if(fields.includes("conversation_id")) {
-      const select=["conversation_id","title","archived","raw_summary","last_modified_time","status"].filter(k=>fields.includes(k));
+      const select=["conversation_id","title","archived","raw_summary","last_modified_time","status",...(workspace?["workspace_uris","project_id"]:[])].filter(k=>fields.includes(k));
       for(const r of db.prepare("SELECT "+select.join(",")+" FROM conversation_summaries").iterate()){
         if(!uuid.test(r.conversation_id))continue;
         const native=nativeSummary(r.raw_summary);
         if(native.archived||/^(?:1|true)$/i.test(String(r.archived))||/(?:^|_)ARCHIVED$/i.test(r.status||""))archived.add(r.conversation_id);
-        entries.set(r.conversation_id,{title:native.title||r.title||"",updated:r.last_modified_time,activity:r.status});
+        entries.set(r.conversation_id,{title:native.title||r.title||"",updated:r.last_modified_time,activity:r.status,
+          ...(workspace && {cwd:workspaceFromUris(r.workspace_uris), project_id:r.project_id || undefined})});
       }
     }
     if(columns("conversations_fts").includes("archived")) {
@@ -62,8 +84,11 @@ function nativeIndex(root) {
   return {entries,archived};
 }
 
-export async function antigravityDirectory(brain,location) {
-  const root=path.dirname(brain), {entries,archived}=nativeIndex(root);
+export async function antigravityDirectory(brain,location,{workspace=false}={}) {
+  const root=path.dirname(brain), {entries,archived}=nativeIndex(root,workspace);
+  const projects = workspace && [...entries.values()].some(row=>!row.cwd && row.project_id)
+    ? await readAntigravityProjects(path.join(root,"..","config","projects")) : [];
+  const folders = new Map(projects.map(project=>[project.id,project.folders[0]]));
   const dirs=existsSync(brain)?await readdir(brain,{withFileTypes:true}):[];
   const ids=new Set([...entries.keys(),...dirs.filter(e=>e.isDirectory()&&uuid.test(e.name)).map(e=>e.name)]);
   const rows=await Promise.all([...ids].map(async id=>{
@@ -78,7 +103,7 @@ export async function antigravityDirectory(brain,location) {
     if(entries.size>0 && !entry && !title) return null;
     const log=location(id);
     const timestamp=await stat(existsSync(log)?log:path.join(brain,id)).catch(e=>{if(e.code==="ENOENT")return null;throw e;});
-    return {harness:"antigravity",thread_id:id,title,archived:hidden,activity:entry?.activity||null,updated_at:timestamp?.mtime.toISOString()||entry?.updated||""};
+    return {harness:"antigravity",thread_id:id,title,archived:hidden,...(workspace && {cwd:entry?.cwd || folders.get(entry?.project_id), project_id:entry?.project_id}),activity:entry?.activity||null,updated_at:timestamp?.mtime.toISOString()||entry?.updated||""};
   }));
   return activeDirectory(rows.filter(Boolean)).sort((a,b)=>b.updated_at.localeCompare(a.updated_at)||a.thread_id.localeCompare(b.thread_id));
 }

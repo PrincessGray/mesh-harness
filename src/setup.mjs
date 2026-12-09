@@ -70,6 +70,19 @@ function upsertDshPatchYaml(raw, pluginPath) {
   return `${raw.trimEnd()}${snippet}`;
 }
 
+function antigravityPermissionNote(file) {
+  const rule = "mcp(agent-mesh/*)";
+  const guide = `打开 Antigravity 的 /permissions，在全局 Allow 列表添加 ${rule}，即可在不同项目中使用 Mesh Harness。`;
+  try {
+    const config = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    const allow = config?.userSettings?.globalPermissionGrants?.allow;
+    if (Array.isArray(allow) && (allow.includes(rule) || allow.includes("mcp(*)"))) return null;
+  } catch (error) {
+    if (error.code !== "ENOENT") return `未能读取 Antigravity 的全局权限配置。可通过 /permissions 查看全局 Allow 列表中的 ${rule}。`;
+  }
+  return guide;
+}
+
 function detectOnDemandClis(env = process.env) {
   const localAppData = env.LOCALAPPDATA || "";
   const doubaoCli = env.AGENT_MESH_DOUBAO_CLI || (localAppData && path.join(localAppData, "doubao_cli", "app", "current", "doubao.exe"));
@@ -191,6 +204,7 @@ export function runSetup(options = {}) {
     meshUrl,
     installed: [],
     skipped: [],
+    notes: [],
     onDemand: detectOnDemandClis(options.env || process.env),
     restarts: [],
   };
@@ -212,6 +226,8 @@ export function runSetup(options = {}) {
   const agyDir = path.join(home, ".gemini", "antigravity");
   const geminiConfigDir = path.join(home, ".gemini", "config");
   if (fs.existsSync(agyDir) || fs.existsSync(geminiConfigDir)) {
+    const permissionNote = antigravityPermissionNote(path.join(geminiConfigDir, "config.json"));
+    if (permissionNote) report.notes.push(permissionNote);
     const mcpConfigPath = path.join(geminiConfigDir, "mcp_config.json");
     let cfg = { mcpServers: {} };
     if (fs.existsSync(mcpConfigPath)) {

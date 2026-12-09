@@ -113,6 +113,7 @@ export function createDeepSeekAdapter(options={}){
     const live=db().prepare("SELECT h.seen FROM live_deliveries d LEFT JOIN live_hosts h ON h.home=d.home WHERE d.id=?").get(row.id);
     return {turn_id:row.id,harness:"deepseek",thread_id:row.thread,title:route.to.label,
       source:row.origin?JSON.parse(row.origin):null,route,mode:row.mode,message:row.body,status,
+      ...(row.mode==="create" && {needs_id:true}),
       approval_event:row.approval_event?JSON.parse(row.approval_event):null,
       ...(live && {transport:"dsh_plugin",...(status==="queued" && (!live.seen || live.seen<Date.now()-15000) && {waiting_for:"dsh_plugin"})}),
       handoff_id:row.handoff,reply:row.reply||"",error:row.error,started_at:row.created,updated_at:row.updated,
@@ -169,33 +170,68 @@ export function createDeepSeekAdapter(options={}){
   function markReturn(id,receipt){
     db().prepare("UPDATE turns SET return_turn=?,return_status=?,updated=? WHERE id=?").run(receipt.turn_id,receipt.status,now(),id);
   }
-  async function createEmptyThread({title="",request_id=randomUUID()}={}) {
-    const conn=db();
-    const host=conn.prepare("SELECT seen FROM live_hosts WHERE home=?").get(nativeHome);
-    if (!host || Date.now()-host.seen>15000) throw Error("请打开已启用 Mesh Harness 插件的 DSH，再创建空白会话");
-    const session="session-"+randomUUID();
-    conn.prepare("INSERT OR IGNORE INTO empty_sessions VALUES(?,?,?,?,'queued',NULL)").run(nativeHome,request_id,session,title);
-    const row=()=>conn.prepare("SELECT * FROM empty_sessions WHERE home=? AND request_id=?").get(nativeHome,request_id);
-    for (let i=0;i<60;i++) {
-      const r=row();
-      if (r.state==="created") return {harness:"deepseek",status:"created",thread_id:r.session_id,title:r.title};
-      if (r.state==="failed") throw Error(r.error);
-      await delay(options.pollMs || 250);
-    }
-    conn.prepare("DELETE FROM empty_sessions WHERE home=? AND request_id=? AND state='queued'").run(nativeHome,request_id);
-    const waiting=row();
-    if (waiting?.state==="creating") {
-      // An interrupted host may already have persisted the requested native session.
-      const native=await directory.resolveThread(waiting.session_id).catch(()=>null);
-      if(native?.thread_id===waiting.session_id){
-        conn.prepare("UPDATE empty_sessions SET state='created' WHERE home=? AND request_id=?").run(nativeHome,request_id);
-        return {harness:"deepseek",status:"created",thread_id:waiting.session_id,title:waiting.title};
+  async function createSession({title="",cwd,request_id=randomUUID(),message,source=null,suppressReturn=true,wait=false,timeout_sec=900}, withPrompt) {
+    if(withPrompt && (typeof message!=="string" || !message.trim())) throw Error("新建 DSH 会话需要首条消息 message");
+    if(cwd!=null && (typeof cwd!=="string" || !path.isAbsolute(cwd))) throw Error("DSH 工作区必须是绝对路径");
+    const conn=db(), host=conn.prepare("SELECT seen FROM live_hosts WHERE home=?").get(nativeHome);
+    if(!host || Date.now()-host.seen>15000) throw Error("请打开已启用 Mesh Harness 插件的 DSH，再创建会话");
+    const label=title.trim() || (withPrompt ? Array.from(message.trim().replace(/^来源：[^\n]*(?:\r?\n)+/u,"").trim().replace(/\s+/gu," ")).slice(0,80).join("") : "");
+    const read=()=>conn.prepare("SELECT * FROM empty_sessions WHERE home=? AND request_id=?").get(nativeHome,request_id);
+    let creation;
+    conn.exec("BEGIN IMMEDIATE");
+    try {
+      creation=read();
+      if(!creation){
+        const session="session-"+randomUUID(), turn=withPrompt?"dsh_"+randomUUID():null;
+        conn.prepare("INSERT INTO empty_sessions(home,request_id,session_id,title,state,cwd,turn_id) VALUES(?,?,?,?,'queued',?,?)")
+          .run(nativeHome,request_id,session,label,cwd??null,turn);
+        if(turn){
+          const stamp=now(), route={from:source?{harness:source.harness,thread:source.thread,label:source.title || source.thread}:{harness:"external",thread:null,label:"Mesh Harness"},
+            to:{harness:"deepseek",thread:session,label:label || session}};
+          conn.prepare("INSERT INTO turns(id,thread,body,mode,route,origin,status,created,updated,return_status) VALUES(?,?,?,'create',?,?,'native_queued',?,?,?)")
+            .run(turn,session,message.trim(),JSON.stringify(route),source?JSON.stringify(source):null,stamp,stamp,!source || wait || suppressReturn?"blocked":null);
+          conn.prepare("INSERT INTO live_deliveries(id,home) VALUES(?,?)").run(turn,nativeHome);
+        }
+        creation=read();
+      }else{
+        const old=creation.turn_id && conn.prepare("SELECT body,origin FROM turns WHERE id=?").get(creation.turn_id);
+        if(Boolean(old)!==withPrompt || (creation.cwd??null)!==(cwd??null) || creation.title!==label ||
+          (old && (old.body!==message.trim() || old.origin!==(source?JSON.stringify(source):null)))) throw Error("创建请求 ID 已用于不同请求");
       }
-      throw Error("DSH 创建结果待确认，请按会话 ID 核对："+waiting.session_id);
+      conn.exec("COMMIT");
+    } catch(e){ conn.exec("ROLLBACK"); throw e; }
+    const confirmed=async()=>{
+      const receipt={harness:"deepseek",status:"created",thread_id:creation.session_id,title:label,...(cwd && {cwd})};
+      if(!withPrompt) return receipt;
+      const deadline=Date.now()+Math.max(1,Math.min(3600,timeout_sec))*1000;
+      for(;;){
+        const turn=getTurnStatus({turnId:creation.turn_id});
+        if(!wait || !["queued","running"].includes(turn.status))return {...receipt,...turn,needs_id:true};
+        if(Date.now()>=deadline)return {...receipt,...turn,needs_id:true,wait_timed_out:true};
+        await delay(options.pollMs||250);
+      }
+    };
+    for(let i=0;i<60;i++){
+      const row=read();
+      if(row.state==="created")return confirmed();
+      if(row.state==="failed")throw Error(row.error);
+      await delay(options.pollMs||250);
     }
-    throw Error("DSH 未确认空白会话，请检查桌面插件版本后重试");
+    // A live host may have created the requested session before its acknowledgement arrived.
+    if(read().state==="creating"){
+      const native=await directory.resolveThread(creation.session_id).catch(()=>null);
+      if(native && (!cwd || (native.cwd && homeKey(native.cwd)===homeKey(cwd)))){
+        conn.prepare("UPDATE empty_sessions SET state='created' WHERE home=? AND request_id=? AND state='creating'").run(nativeHome,request_id);
+        return confirmed();
+      }
+    }
+    if(read().state==="created")return confirmed();
+    if(withPrompt) return {harness:"deepseek",turn_id:creation.turn_id,thread_id:creation.session_id,status:"queued",needs_id:true,waiting_for:"dsh_plugin",...(wait && {wait_timed_out:true})};
+    if(conn.prepare("DELETE FROM empty_sessions WHERE home=? AND request_id=? AND state='queued'").run(nativeHome,request_id).changes)
+      throw Error("DSH 未确认空白会话，请检查桌面插件版本后重试");
+    throw Error("DSH 创建结果待确认，请按会话 ID 核对："+creation.session_id);
   }
-  return {name:"deepseek",createEmptyThread,isAvailable:()=>existsSync(path.join(home,"sessions")),...directory,send,getTurnStatus,pendingReturns,markReturn,
+  return {name:"deepseek",createEmptyThread:args=>createSession(args,false),createThread:args=>createSession(args,true),isAvailable:()=>existsSync(path.join(home,"sessions")),...directory,send,getTurnStatus,pendingReturns,markReturn,
     close:()=>{connection?.close();connection=null;}};
 }
 

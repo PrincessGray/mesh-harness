@@ -40,10 +40,13 @@ export function createAntigravityAdapter(options={}) {
         mode TEXT NOT NULL,handoff TEXT,origin TEXT,return_turn TEXT,return_status TEXT,reply TEXT,error TEXT,created TEXT NOT NULL,updated TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS queue ON turns(status,thread);
         CREATE TABLE IF NOT EXISTS heartbeat(id INTEGER PRIMARY KEY,at INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS create_requests(id TEXT PRIMARY KEY,title TEXT,model TEXT,prompt TEXT NOT NULL,status TEXT NOT NULL,thread_id TEXT,error TEXT,created TEXT NOT NULL,updated TEXT NOT NULL);`);
+        CREATE TABLE IF NOT EXISTS create_requests(id TEXT PRIMARY KEY,title TEXT,model TEXT,prompt TEXT NOT NULL,status TEXT NOT NULL,thread_id TEXT,error TEXT,created TEXT NOT NULL,updated TEXT NOT NULL,cwd TEXT,project_id TEXT);`);
       initJobs(connection);
       connection.exec("BEGIN IMMEDIATE");
       try {
+        const createColumns=connection.prepare("PRAGMA table_info(create_requests)").all().map(c=>c.name);
+        if(!createColumns.includes("cwd")) connection.exec("ALTER TABLE create_requests ADD COLUMN cwd TEXT");
+        if(!createColumns.includes("project_id")) connection.exec("ALTER TABLE create_requests ADD COLUMN project_id TEXT");
         if(!connection.prepare("PRAGMA table_info(turns)").all().some(c=>c.name==="route"))
           connection.exec("ALTER TABLE turns ADD COLUMN route TEXT");
         if(!connection.prepare("PRAGMA table_info(turns)").all().some(c=>c.name==="baseline"))
@@ -79,8 +82,8 @@ export function createAntigravityAdapter(options={}) {
     const start=integer(offset,"offset",0),n=limit==null?rows.length:integer(limit,"limit",1);
     return {threads:rows.slice(start,start+n),total:rows.length,offset:start,next_offset:start+n<rows.length?start+n:null};
   }
-  async function resolveThread(reference) {
-    return resolveActive(await antigravityDirectory(brain,location),reference);
+  async function resolveThread(reference,{workspace=false}={}) {
+    return resolveActive(await antigravityDirectory(brain,location,{workspace}),reference);
   }
   async function readThread({thread,limit=8,before,start,query="",path_only=false}={}){
     const row=await resolveThread(thread);
@@ -162,7 +165,7 @@ export function createAntigravityAdapter(options={}) {
   function setState(id,status,reply=null,error=null){
     db().prepare("UPDATE turns SET status=?,reply=?,error=?,updated=? WHERE id=? AND status IN ('dispatching','running','awaiting_approval','awaiting_input','delivery_uncertain')").run(status,reply,error,now(),id);
   }
-  async function createThread({message,title="",model="",timeoutSec=30,source,suppressReturn}={}){
+  async function createThread({message,title="",model="",cwd=null,project_id=null,timeoutSec=30,source,suppressReturn}={}){
     if(typeof message!=="string"||!message.trim())throw Error("新建 Antigravity 会话需要首条消息 message");
     const id="agy_new_"+randomUUID().replace(/-/g,"").slice(0,8),stamp=now();
     const cleanTitle=typeof title==="string"?title.trim():"";
@@ -170,8 +173,8 @@ export function createAntigravityAdapter(options={}) {
     const conn=db(), returnStatus=suppressReturn ? "blocked" : null;
     conn.exec("BEGIN IMMEDIATE");
     try {
-      conn.prepare("INSERT INTO create_requests(id,title,model,prompt,status,created,updated) VALUES(?,?,?,?,?,?,?)")
-        .run(id,cleanTitle,cleanModel,message.trim(),"queued",stamp,stamp);
+      conn.prepare("INSERT INTO create_requests(id,title,model,prompt,status,created,updated,cwd,project_id) VALUES(?,?,?,?,?,?,?,?,?)")
+        .run(id,cleanTitle,cleanModel,message.trim(),"queued",stamp,stamp,cwd,project_id);
       if(source) conn.prepare(`INSERT INTO turns(id,thread,body,status,mode,origin,return_status,created,updated)
         VALUES(?,'',?,'creating','create',?,?,?,?)`).run(id,message.trim(),JSON.stringify(source),returnStatus,stamp,stamp);
       conn.exec("COMMIT");
@@ -193,7 +196,8 @@ export function createAntigravityAdapter(options={}) {
       const req=db().prepare("UPDATE create_requests SET status='creating',updated=? WHERE id=(SELECT id FROM create_requests WHERE status='queued' ORDER BY rowid LIMIT 1) RETURNING *").get(now());
       if(req){
         try{
-          const threadId=await createConversation({title:req.title||"",model:req.model||"",prompt:req.prompt});
+          const threadId=await createConversation({title:req.title||"",model:req.model||"",prompt:req.prompt,
+            ...(req.cwd && {cwd:req.cwd}), ...(req.project_id && {project_id:req.project_id})});
           const conn=db();
           conn.exec("BEGIN IMMEDIATE");
           try {

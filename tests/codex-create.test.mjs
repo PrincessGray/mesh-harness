@@ -21,8 +21,7 @@ test("create_thread validates the destination and input before launching Codex",
   const home = await mkdtemp(path.join(os.tmpdir(), "mesh-create-unit-"));
   const hub = createAgentHub({ codexHome: home, stateDirectory: home, connectCodexServer() { assert.fail("unexpected launch"); } });
   t.after(async () => { hub.close(); await rm(home, { recursive: true, force: true }); });
-  for (const harness of [undefined, "deepseek"])
-    await assert.rejects(hub.createThread({ ...input, harness }), /仅支持 harness=codex/);
+  await assert.rejects(hub.createThread(input), /仅支持 harness=codex/);
   for (const patch of [{ cwd: "." }, { message: " " }, { title: "" }, { cwd: import.meta.filename }, { open_desktop: "false" }])
     await assert.rejects(hub.createThread({ harness: "codex", ...input, ...patch }), /cwd|消息|标题|open_desktop/);
 });
@@ -134,7 +133,7 @@ test("HTTP MCP wakes a queued task in the original native Codex thread without o
   ].join("\n"));
   const returns = [];
   const receiver = {name:"antigravity", isAvailable:()=>true, pendingReturns:()=>[],
-    resolveThread:async ref=>({thread_id:ref,label:"requester"}), getTurnStatus:()=>({turns:[]}),
+    resolveThread:async ref=>({thread_id:ref,label:"requester",cwd}), getTurnStatus:()=>({turns:[]}),
     send:async req=>{returns.push(req);return {turn_id:"return-to-source",status:"queued"};}};
   hub = createAgentHub({ codexHome: home, stateDirectory: root, antigravityAdapter:receiver, dshHome:path.join(root,"dsh"),doubaoCli:"",workbuddyExecutable:"" });
   http = createBridgeHttpServer({ bridge: hub }).listen(0, "127.0.0.1");
@@ -147,7 +146,7 @@ test("HTTP MCP wakes a queued task in the original native Codex thread without o
     return JSON.parse(result.content[0].text);
   };
   const title = "Mesh 持久会话";
-  const created = await rpc("create_thread", { harness: "codex", cwd, title, message: input.message, open_desktop: false, source_harness:"antigravity",source_thread:"original" });
+  const created = await rpc("create_thread", { harness: "codex", title, message: input.message, open_desktop: false, source_harness:"antigravity",source_thread:"original" });
   assert.deepEqual(created.desktop, { url: "codex://threads/" + created.thread_id, status: "skipped" });
   assert.match(created.thread_id, /^[a-f0-9-]{36}$/);
   assert.ok(created.native_turn_id);
@@ -187,7 +186,7 @@ test("HTTP MCP wakes a queued task in the original native Codex thread without o
     const page = await read();
     return page.messages.some(m => m.role === "assistant" && m.text === "offline answer 2") && page.messages;
   });
-  assert.equal(messages.filter(m => m.role === "user" && m.text === input.message).length, 1);
+  assert.equal(messages.filter(m => m.role === "user" && m.text === "来源：antigravity / requester\n\n" + input.message).length, 1);
   assert.equal(messages.filter(m => m.role === "user" && m.text.includes(followup)).length, 1);
   await until(() => status().status === "completed");
   assert.equal(status().reply, "offline answer 2");

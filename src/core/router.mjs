@@ -8,6 +8,8 @@
  *  5. createHandoff / listHandoffs / getHandoff (统一文档+对话索引交接包)
  */
 
+import { createWorkspace } from "./create-workspace.mjs";
+import { routeHeader } from "./addresses.mjs";
 import { createCodexBridge } from "./core.mjs";
 import { createAntigravityAdapter } from "./adapters/antigravity.mjs";
 import { createDeepSeekAdapter } from "./adapters/deepseek.mjs";
@@ -57,7 +59,7 @@ export function createAgentHub(options = {}) {
         };
       },
       createThread: args => codex.createThread(args),
-      resolveThread: reference => codex.resolveThread(reference),
+      resolveThread: (reference, options) => codex.resolveThread(reference, options),
       readThread: async (args) => ({ harness: "codex", ...(await codex.readThread(args)) }),
       send: async (args) => ({ harness: "codex", ...(await codex.send(args)) }),
       getTurnStatus: (args) => {
@@ -173,14 +175,33 @@ export function createAgentHub(options = {}) {
   }
 
   async function createThread({ harness, source_harness, source_thread, wake_on_return, ...args } = {}) {
-    const adapter = adapters[normalizeHarness(harness)];
-    if (args.empty === true && adapter?.createEmptyThread) return adapter.createEmptyThread(args);
-    if (!adapter?.createThread) throw Error("新建持久会话并直发仅支持 harness=codex、antigravity 或已登录官方 CLI 的 doubao；workbuddy 提供手动创建入口");
-    const policy = deliveryPolicy({mode:"task", wait:args.wait, wake_on_return});
+    const host = normalizeHarness(harness);
+    const adapter = adapters[host];
+    const create = (args.empty === true && adapter?.createEmptyThread) || adapter?.createThread;
+    if (!create) throw Error("新建持久会话仅支持 harness=codex、antigravity、deepseek 或已登录官方 CLI 的 doubao；workbuddy 提供手动创建入口");
+
     const from = source_harness !== undefined || source_thread !== undefined
-      ? await endpoint(source_harness, source_thread) : null;
-    const source = from && {harness:from.harness, thread:from.thread, title:from.label};
-    return adapter.createThread({...args, source, suppressReturn:!source || !policy.wake_on_return});
+      ? await endpoint(source_harness, source_thread, true) : null;
+    const source = from && {harness: from.harness, thread: from.thread, title: from.label};
+    if (["codex", "antigravity", "deepseek"].includes(host)) {
+      const workspace = await createWorkspace(args.cwd, from, options.defaultWorkspace);
+      args.cwd = workspace.cwd;
+      if (host === "antigravity") {
+        // Native project IDs only have meaning inside the originating Harness.
+        delete args.project_id;
+        if (from?.harness === host && workspace.project_id) args.project_id = workspace.project_id;
+      }
+    }
+    if (from && !args.empty && typeof args.message === "string" && args.message.trim() && !/^\s*来源：/u.test(args.message)) {
+      const body = args.message;
+      if (args.title === undefined) {
+        if (host === "codex") args.title = Array.from(body.trim().replace(/\s+/gu, " ")).slice(0, 80).join("");
+        if (host === "antigravity") args.title = body.trim().slice(0, 40);
+      }
+      args.message = routeHeader({from}) + "\n\n" + body;
+    }
+    const policy = deliveryPolicy({mode: "task", wait: args.wait, wake_on_return});
+    return create.call(adapter, {...args, source, suppressReturn: !source || !policy.wake_on_return});
   }
 
   async function readThread({ harness = "codex", ...rest } = {}) {
@@ -188,11 +209,12 @@ export function createAgentHub(options = {}) {
     return adapters[h].readThread(rest);
   }
 
-  async function endpoint(harness, reference) {
+  async function endpoint(harness, reference, includeWorkspace = false) {
     const host=normalizeHarness(harness);
     if(!host || !reference)throw Error("跨端投递需要来源和目标的宿主与会话标题");
-    const row=await adapters[host].resolveThread(reference);
-    return {harness:host,thread:row.thread_id,label:row.label};
+    const row=await adapters[host].resolveThread(reference, {workspace:includeWorkspace});
+    return {harness:host,thread:row.thread_id,label:row.label || row.title || row.thread_id,
+      ...(includeWorkspace && {cwd:row.cwd, project_id:row.project_id})};
   }
 
   async function resolveRoute(fromHarness,fromThread,toHarness,toThread) {

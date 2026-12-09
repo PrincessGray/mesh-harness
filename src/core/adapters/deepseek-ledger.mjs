@@ -29,7 +29,14 @@ export function openLedger(file){
     admitted INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS live_hosts(home TEXT PRIMARY KEY,seen INTEGER NOT NULL);`);
 
-  db.exec("CREATE TABLE IF NOT EXISTS empty_sessions(home TEXT NOT NULL,request_id TEXT NOT NULL,session_id TEXT NOT NULL,title TEXT NOT NULL,state TEXT NOT NULL,error TEXT,PRIMARY KEY(home,request_id))");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec("CREATE TABLE IF NOT EXISTS empty_sessions(home TEXT NOT NULL,request_id TEXT NOT NULL,session_id TEXT NOT NULL,title TEXT NOT NULL,state TEXT NOT NULL,error TEXT,cwd TEXT,turn_id TEXT,PRIMARY KEY(home,request_id))");
+    const columns=db.prepare("PRAGMA table_info(empty_sessions)").all().map(c=>c.name);
+    if(!columns.includes("cwd"))db.exec("ALTER TABLE empty_sessions ADD COLUMN cwd TEXT");
+    if(!columns.includes("turn_id"))db.exec("ALTER TABLE empty_sessions ADD COLUMN turn_id TEXT");
+    db.exec("COMMIT");
+  } catch(error) { db.exec("ROLLBACK"); db.close(); throw error; }
   return db;
 }
 

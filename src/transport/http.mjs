@@ -184,7 +184,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
             let result;
             if (name === "list_channels") result = await listAgentChannels(scope,args.include_expired);
             else if (name === "list_threads") result = await listRoutedThreads(bridge, args.channel, args, scope);
-            else if (name === "create_thread") result = await bridge.createThread(args);
+            else if (name === "create_thread") result = await createForCaller(args);
             else if (name === "read_thread") result = await bridge.readThread(args);
             else if (name === "send_message") {
               result = await routeMessage(args, (message) =>
@@ -385,6 +385,17 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
           return channelScope(bridge,args,null,{allowDeclaredSource:true});
         return channelScope(bridge,args,credentialCaller(trustedHost ? sessionKey : auth?.replace(/^Bearer /,"")));
       }
+      async function createForCaller(args) {
+        const auth = req.headers.authorization;
+        const trustedHost = Boolean(token && auth === `Bearer ${token}`);
+        const pinned = trustedHost
+          ? req.headers["x-mesh-native-source"] !== undefined || req.headers["x-mesh-session-key"] !== undefined
+          : Boolean(credentialCaller(auth?.replace(/^Bearer /, "")));
+        if (!pinned) return bridge.createThread(args);
+        const caller = await mcpScope(args)();
+        if (!caller) throw Error("无法核实创建请求的来源会话");
+        return bridge.createThread({...args, source_harness: caller.harness, source_thread: caller.thread_id});
+      }
       function transportScope(args) {
         return agentApi ? mcpScope(args) : undefined;
       }
@@ -429,7 +440,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
       }
 
       if (req.method === "POST" && pathname === "/api/threads") {
-        return sendJson(res, 201, await bridge.createThread(await readJsonBody(req)));
+        return sendJson(res, 201, await createForCaller(await readJsonBody(req)));
       }
 
       const readMatch = pathname.match(/^\/api\/threads\/([^/]+)\/messages$/);

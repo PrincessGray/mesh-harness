@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {pathToFileURL} from "node:url";
+import {DatabaseSync} from "node:sqlite";
+import {createAntigravityAdapter} from "../src/core/adapters/antigravity.mjs";
+import {createDesktopConversation} from "../src/core/adapters/desktop-sidecar.mjs";
+
+const created = "11111111-1111-4111-8111-111111111111";
+const env = {ANTIGRAVITY_LS_ADDRESS:"127.0.0.1:8123", ANTIGRAVITY_CSRF_TOKEN:"fixture-token"};
+async function fixture(t) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "mesh-agy-create-"));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const projectsDir = path.join(root, "projects");
+  await fs.mkdir(projectsDir);
+  const cwd = path.join(root, "Work Area");
+  const nested = path.join(cwd, "nested");
+  async function project(id,name,folder) {
+    const resources = folder ? [{folderUri:pathToFileURL(folder).href}] : [];
+    await fs.writeFile(path.join(projectsDir, id + ".json"), JSON.stringify({id,name,projectResources:{resources}}));
+  }
+  await project("outer","Outer",cwd);
+  await project("inner","Inner",nested);
+  await project("route","AgentMesh Route",path.join(root,"route"));
+  return {root,cwd,nested,projectsDir,project};
+}
+test("desktop RPC binds the matching project and sends the first prompt once",async t=>{
+  const {cwd,nested,projectsDir,project} = await fixture(t);
+  let expected;
+  const used = [];
+  const request = async (url, init) => {
+    assert.equal(String(url),"http://127.0.0.1:8123/product.v1.ConversationService/CreateConversation");
+    assert.equal(init.method,"POST");assert.equal(init.redirect,"manual");
+    assert.equal(init.headers["Connect-Protocol-Version"],"1");
+    assert.equal(init.headers["x-antigravity-csrf-token"],env.ANTIGRAVITY_CSRF_TOKEN);
+    assert.deepEqual(JSON.parse(init.body),{projectId:expected,title:"交接",model:"flash",prompt:[{text:"来源：codex / 测试\n\n第一条"}]});
+    used.push(expected);
+    return Response.json({conversation:{id:created}});
+  };
+  async function create(dir, project_id, id){
+    expected=id;
+    const result=await createDesktopConversation({cwd:dir,project_id,title:"交接",model:"flash",prompt:"来源：codex / 测试\n\n第一条"},
+      {env,projectsDir,request,runCli:()=>assert.fail("duplicate CLI creation")});
+    assert.equal(result,created);
+  }
+  await create(path.join(nested,"src"),null,"inner");
+  await create(path.join(nested,"src"),"outer","outer");
+  await create(cwd+"-other",null,"route");
+  await project("another","Another",cwd);
+  await create(cwd,null,"route"); // Same folder in two projects; do not pick an arbitrary permission scope.
+  await create(cwd,"outer","outer");
+  assert.deepEqual(used,["inner","outer","route","route","outer"]);
+});
+test("missing host transport, missing project or unsupported RPC safely falls back to agentapi with cwd",async t=>{
+  const {cwd,projectsDir}=await fixture(t);
+  const opts={cwd,title:"标题",model:"flash",prompt:"第一条"};
+  const calls=[];
+  const runCli=async (bin,args,options)=>{
+    calls.push(args);assert.deepEqual(args.slice(-4),["new-conversation","--model=flash","--title=标题","第一条"]);
+    assert.equal(options.cwd,cwd);return {stdout:created};
+  };
+  const forbidden=()=>assert.fail("unexpected RPC");
+  assert.equal(await createDesktopConversation(opts,{projectsDir,env:{},request:forbidden,runCli}),created);
+  assert.equal(await createDesktopConversation(opts,{projectsDir:path.join(cwd,"unregistered"),env,request:forbidden,runCli}),created);
+  assert.equal(await createDesktopConversation(opts,{projectsDir,env,request:async()=>new Response(null,{status:404}),runCli}),created);
+  assert.equal(await createDesktopConversation(opts,{projectsDir,env,request:async()=>{throw Object.assign(Error(),{cause:{code:"ECONNREFUSED"}});},runCli}),created);
+  assert.equal(calls.length,4);
+});
+test("uncertain creation never triggers a duplicate; invalid host credentials stay out of the fallback",async t=>{
+  const {cwd,projectsDir}=await fixture(t);
+  const opts={cwd,prompt:"一次"};
+  const runCli=()=>assert.fail("duplicate CLI creation");
+  for (const request of [async()=>Response.json({}),async()=>new Response(null,{status:503}),
+      async()=>{throw new TypeError("connection lost");}]) {
+    await assert.rejects(createDesktopConversation(opts,{env,projectsDir,request,runCli}),/Antigravity/);
+  }
+  const independentCli=async (_bin,_args,options)=>{
+    assert.equal(options.env.ANTIGRAVITY_CSRF_TOKEN,undefined);
+    assert.equal(options.env.ANTIGRAVITY_LS_ADDRESS,undefined);
+    return {stdout:created};
+  };
+  for (const status of [401,403]) assert.equal(await createDesktopConversation(opts,{env,projectsDir,
+    request:async()=>new Response(null,{status}),runCli:independentCli}),created);
+  assert.equal(await createDesktopConversation(opts,{env:{...env,ANTIGRAVITY_LS_ADDRESS:"https://example.com"},
+    projectsDir,request:()=>assert.fail("credential sent to a remote URL"),runCli:independentCli}),created);
+});
+test("old create request ledgers migrate in place and preserve project information through the queue",async t=>{
+  let adapter;
+  t.after(()=>adapter?.close());
+  const {root,cwd}=await fixture(t);
+  const stateDirectory=path.join(root,"state");await fs.mkdir(stateDirectory);
+  const file=path.join(stateDirectory,"antigravity.sqlite");
+  const old=new DatabaseSync(file);
+  old.exec(`CREATE TABLE create_requests(id TEXT PRIMARY KEY,title TEXT,model TEXT,prompt TEXT NOT NULL,status TEXT NOT NULL,thread_id TEXT,error TEXT,created TEXT NOT NULL,updated TEXT NOT NULL);
+    INSERT INTO create_requests(id,title,prompt,status,created,updated) VALUES('previous','老会话','旧消息','queued','time','time')`);
+  old.close();
+  adapter=createAntigravityAdapter({brainDir:path.join(root,"brain"),stateDirectory,pollMs:5});
+  const calls=[];
+  const submit=async req=>{calls.push(req);return created;};
+  await adapter.pump(()=>{},submit);
+  assert.deepEqual(calls,[{title:"老会话",model:"",prompt:"旧消息"}]);
+  const pending=adapter.createThread({message:"来源：codex / 源\n\n新消息",title:"新会话",model:"flash",cwd,project_id:"outer"});
+  await adapter.pump(()=>{},submit);
+  assert.equal((await pending).thread_id,created);
+  assert.deepEqual(calls[1],{title:"新会话",model:"flash",cwd,project_id:"outer",prompt:"来源：codex / 源\n\n新消息"});
+  const db=new DatabaseSync(file,{readOnly:true});
+  try { const row=db.prepare("SELECT cwd,project_id FROM create_requests WHERE title=?").get("新会话");assert.equal(row.cwd,cwd);assert.equal(row.project_id,"outer"); }
+  finally {db.close();}
+});
