@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {once} from "node:events";
 import {randomUUID} from "node:crypto";
+import {fileURLToPath} from "node:url";
 import {createServer} from "node:http";
 import {createBridgeHttpServer} from "../src/transport/http.mjs";
 import {createDesktopConversation} from "../src/core/adapters/desktop-sidecar.mjs";
+import {ensureAntigravityProject} from "../src/core/adapters/antigravity-projects.mjs";
 import {mkdtemp, mkdir, readFile, readdir, rm} from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -108,10 +110,13 @@ test("the desktop publishes while fallback is running; its late receipt cannot r
   assert.deepEqual(hub.listHostRestarts(),[]);
 });
 
-test("a new Antigravity project accepted by RPC shows one desktop restart notice via MCP and HTTP", async t => {
+test("with AgentMesh Route already installed, a fresh workspace gets its own project and one restart notice via MCP and HTTP", async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "mesh-project-accepted-"));
   const projectsDir = path.join(root, "projects"), cwd = path.join(root, "workspace");
   await mkdir(cwd);
+  const routeDirectory = path.join(root, "route");
+  const route = ensureAntigravityProject({projectsDir, cwd:routeDirectory, name:"AgentMesh Route"});
+  const installedProject = await readFile(route.path, "utf8");
   const opts = {codexHome:root, stateDirectory:root, brainDir:path.join(root, "brain"), pollMs:5};
   const hub = createAgentHub(opts), worker = createAntigravityAdapter(opts);
   const calls = [];
@@ -139,7 +144,7 @@ test("a new Antigravity project accepted by RPC shows one desktop restart notice
     return "http://127.0.0.1:" + server.address().port;
   };
   const env = {ANTIGRAVITY_LS_ADDRESS:await listen(rpc), ANTIGRAVITY_CSRF_TOKEN:"test-only",
-    AGENT_MESH_DEFAULT_WORKSPACE:path.join(root, "route")};
+    AGENT_MESH_DEFAULT_WORKSPACE:routeDirectory};
   const url = await listen(mesh);
   const api = async (pathname, body) => {
     const response = await fetch(url + pathname, {method:body ? "POST" : "GET",
@@ -184,10 +189,13 @@ test("a new Antigravity project accepted by RPC shows one desktop restart notice
       assert.equal(body.projectId, projectId);
       assert.deepEqual(body.prompt, [{text:["first", "second"][index]}]);
     }
-    assert.deepEqual(await readdir(projectsDir), [projectId + ".json"]);
+    assert.notEqual(projectId, route.id);
+    assert.deepEqual((await readdir(projectsDir)).sort(), [projectId + ".json", route.id + ".json"].sort());
+    assert.equal(await readFile(route.path, "utf8"), installedProject);
     const project = JSON.parse(await readFile(path.join(projectsDir, projectId + ".json"), "utf8"));
     assert.equal(project.id, projectId);
     assert.equal(project.name, notice.workspace_name);
+    assert.equal(path.relative(cwd, fileURLToPath(project.projectResources.resources[0].folderUri)), "");
     assert.equal(cliCalls, 0);
   } finally {
     running = false;

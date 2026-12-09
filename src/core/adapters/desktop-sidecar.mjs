@@ -6,7 +6,7 @@ import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {createAntigravityAdapter} from "./antigravity.mjs";
 import {defaultWorkspace, absoluteDirectory} from "../create-workspace.mjs";
-import {ensureAntigravityProject, projectForWorkspace, readAntigravityProjects} from "./antigravity-projects.mjs";
+import {defaultRouteProject, ensureAntigravityProject, matchWorkspaceProject, readAntigravityProjects} from "./antigravity-projects.mjs";
 import {uuid} from "../addresses.mjs";
 
 const run = promisify(execFile);
@@ -61,21 +61,22 @@ export async function createDesktopConversation(input, {
     const cwd = input.cwd ?? routeDirectory;
     if (!absoluteDirectory(cwd)) throw Error("Antigravity 项目工作区必须是绝对路径");
 
-    const existing = projectForWorkspace(await readAntigravityProjects(projectsDir), cwd, input.project_id);
-    const project = existing ?? await ensureAntigravityProject({
-      projectsDir, cwd,
-      ...(absoluteDirectory(routeDirectory) && path.relative(cwd, routeDirectory) === "" && {name: "AgentMesh Route"}),
-    });
+    const projects = await readAntigravityProjects(projectsDir);
+    const {project: existing, ambiguous} = matchWorkspaceProject(projects, cwd, input.project_id);
+    const useRoute = ambiguous || (absoluteDirectory(routeDirectory) && path.relative(cwd, routeDirectory) === "");
+    const project = existing ?? ensureAntigravityProject(useRoute
+      ? {projectsDir, cwd: routeDirectory, name: "AgentMesh Route"}
+      : {projectsDir, cwd});
     // A successful RPC can use the new project before the desktop sidebar lists it.
     if (project.created === true) onWorkspaceRegistration?.({
       created: true, loaded: false, workspace_name: project.name, cwd: project.folders[0],
       reason: "新工作区配置已保存，重启桌面端后显示在项目列表",
     });
-    if (!existing && !cliCwd) cliCwd = project.folders[0] ?? cwd;
+    if (ambiguous || (!existing && !cliCwd)) cliCwd = project.folders[0] ?? (useRoute ? routeDirectory : cwd);
     let result = await createViaRpc(url, token, project.id, input, request);
-    if (!existing && result.projectRejected) {
+    if (project.created === true && result.projectRejected) {
       // Setup or the desktop may have registered the Route project since the first lookup.
-      const route = projectForWorkspace(await readAntigravityProjects(projectsDir));
+      const route = defaultRouteProject(await readAntigravityProjects(projectsDir));
       if (route && route.id !== project.id) result = await createViaRpc(url, token, route.id, input, request);
     }
     if (result.id) return result.id;

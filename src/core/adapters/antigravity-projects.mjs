@@ -61,8 +61,9 @@ function readProjectsSync(projectsDir) {
   return projects;
 }
 
-function workspaceMatches(projects, cwd) {
+function deepestWorkspaceProjects(projects, cwd) {
   const matches = [];
+  let deepest = -1;
   if (cwd && path.isAbsolute(cwd)) {
     for (const project of projects) {
       let depth = -1;
@@ -71,24 +72,33 @@ function workspaceMatches(projects, cwd) {
         if (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative))
           depth = Math.max(depth, path.resolve(folder).length);
       }
-      if (depth >= 0) matches.push({project, depth});
+      if (depth < 0 || depth < deepest) continue;
+      if (depth > deepest) {
+        deepest = depth;
+        matches.length = 0;
+      }
+      matches.push(project);
     }
   }
-  return matches.sort((a,b) => b.depth - a.depth);
+  return matches;
 }
 
-export function projectForWorkspace(projects, cwd, preferredId) {
-  const matches = workspaceMatches(projects, cwd);
-  const preferred = matches.find(m => m.project.id === preferredId);
-  if (preferred) return preferred.project;
-  if (matches.length && matches[0].depth !== matches[1]?.depth) return matches[0].project;
-  const defaults = projects.filter(p => p.name === routeName);
-  return defaults.length === 1 ? defaults[0] : null;
+export function matchWorkspaceProject(projects, cwd, preferredId) {
+  const matches = deepestWorkspaceProjects(projects, cwd);
+  const candidates = matches.length > 1 ? matches.filter(p => p.id === preferredId) : matches;
+  const project = candidates.length === 1 ? candidates[0] : null;
+  return {project, ambiguous: !project && matches.length > 1};
+}
+
+export function defaultRouteProject(projects) {
+  const routes = projects.filter(p => p.name === routeName);
+  if (routes.length > 1) throw Error("AgentMesh Route 项目匹配不唯一，请先在桌面确认工作区");
+  return routes[0] ?? null;
 }
 
 function existingProject(projects, cwd, name) {
-  const matches = workspaceMatches(projects, cwd);
-  const best = matches.filter(m => m.depth === matches[0].depth).map(m => m.project);
+  if (name === routeName) return defaultRouteProject(projects);
+  const best = deepestWorkspaceProjects(projects, cwd);
   if (best.length === 1) return best[0];
   const named = name ? (best.length ? best : projects).filter(p => p.name === name) : [];
   if (named.length === 1) return named[0];
