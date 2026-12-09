@@ -9,6 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { defaultWorkspace } from "./core/create-workspace.mjs";
+import { ensureAntigravityProject } from "./core/adapters/antigravity-projects.mjs";
 
 const pkgRoot = fileURLToPath(new URL("../", import.meta.url));
 const toPosix = (p) => p.replace(/\\/g, "/");
@@ -228,6 +230,11 @@ export function runSetup(options = {}) {
   if (fs.existsSync(agyDir) || fs.existsSync(geminiConfigDir)) {
     const permissionNote = antigravityPermissionNote(path.join(geminiConfigDir, "config.json"));
     if (permissionNote) report.notes.push(permissionNote);
+    const project = dryRun ? null : ensureAntigravityProject({
+      projectsDir: path.join(geminiConfigDir, "projects"),
+      cwd: defaultWorkspace(home, options.env || process.env),
+      name: "AgentMesh Route",
+    });
     const mcpConfigPath = path.join(geminiConfigDir, "mcp_config.json");
     let cfg = { mcpServers: {} };
     if (fs.existsSync(mcpConfigPath)) {
@@ -257,7 +264,7 @@ export function runSetup(options = {}) {
     writeText(sidecarPath, `${JSON.stringify(sidecarCfg, null, 2)}\n`, dryRun);
 
     const skillPath = installSkill(path.join(agyDir, "skills", "agent-mesh"), "SKILL.antigravity.md", dryRun);
-    report.installed.push({ harness: "antigravity", config: mcpConfigPath, sidecar: sidecarPath, skill: skillPath });
+    report.installed.push({ harness: "antigravity", config: mcpConfigPath, sidecar: sidecarPath, skill: skillPath, ...(project && { project: project.path }) });
   } else {
     report.skipped.push({ harness: "antigravity", reason: `${agyDir} not found` });
   }

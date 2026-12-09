@@ -28,7 +28,7 @@ test("setup.mjs installs configs and host-specific skills idempotently without c
   fs.writeFileSync(path.join(home, ".dsh", "profiles", "desktop", "cordis.patch.yml"),
     "- id: ui-chat\n- insert:\n    - id: agent-mesh-live\n      name: '/old/adapters/deepseek-plugin.mjs'\n", "utf8");
 
-  const first = runSetup({ homeDir: home, nodeExe: "/usr/bin/node", port: 4321 });
+  const first = runSetup({ homeDir: home, env: {}, nodeExe: "/usr/bin/node", port: 4321 });
   assert.deepEqual(first.installed.map((x) => x.harness), ["codex", "antigravity", "deepseek"]);
 
   // Codex config preserved + generic skill installed (no Conversation ID note)
@@ -61,7 +61,7 @@ test("setup.mjs installs configs and host-specific skills idempotently without c
   assert.doesNotMatch(dshYaml, /\/old\/adapters\//);
 
   // Re-running setup is idempotent (no duplicate sections)
-  runSetup({ homeDir: home, nodeExe: "/usr/bin/node", port: 4321 });
+  runSetup({ homeDir: home, env: {}, nodeExe: "/usr/bin/node", port: 4321 });
   const codexToml2 = fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8");
   assert.equal((codexToml2.match(/\[mcp_servers\.agent-mesh\]/g) || []).length, 1);
   const dshYaml2 = fs.readFileSync(path.join(home, ".dsh", "profiles", "desktop", "cordis.patch.yml"), "utf8");
@@ -85,6 +85,7 @@ test("setup.mjs restarts installed hosts when restart=true and skips in dry-run"
   const restarted = [];
   const res = runSetup({
     homeDir: home,
+    env: {},
     nodeExe: "/usr/bin/node",
     restart: true,
     restartRunner: (harness) => {
@@ -102,6 +103,7 @@ test("setup.mjs restarts installed hosts when restart=true and skips in dry-run"
   const dryCalls = [];
   const dry = runSetup({
     homeDir: home,
+    env: {},
     nodeExe: "/usr/bin/node",
     dryRun: true,
     restart: true,
@@ -140,4 +142,45 @@ test("setup reports Antigravity's global MCP grant without changing global permi
     }
   }
   assert.equal(fs.existsSync(configFile + ".before-agent-mesh.bak"), false);
+});
+
+test("Antigravity setup registers the fallback project once and reports its file only after installation", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "mesh-setup-project-"));
+  t.after(() => fs.rmSync(home, {recursive:true, force:true}));
+  const projectsDir = path.join(home, ".gemini", "config", "projects");
+  const workspace = path.join(home, ".mesh-harness", "workspace");
+  const setup = (dryRun) => runSetup({homeDir:home, env:{}, dryRun}).installed.find(entry => entry.harness === "antigravity");
+
+  assert.equal(setup(false), undefined);
+  fs.mkdirSync(path.join(home, ".gemini", "antigravity"), {recursive:true});
+  assert.equal(Object.hasOwn(setup(true), "project"), false);
+  assert.equal(fs.existsSync(projectsDir), false);
+  assert.equal(fs.existsSync(workspace), false);
+
+  const {project} = setup(false);
+  assert.equal(path.dirname(project), projectsDir);
+  const original = JSON.parse(fs.readFileSync(project, "utf8"));
+  assert.equal(original.name, "AgentMesh Route");
+  assert.equal(fileURLToPath(original.projectResources.resources[0].folderUri), workspace);
+  assert.deepEqual(original.permissionGrants, {v2Migrated:true});
+  assert.ok(fs.statSync(workspace).isDirectory());
+  // A reinstall must preserve grants managed in Antigravity.
+  original.permissionGrants.ask = ["user-managed"];
+  const customized = JSON.stringify(original);
+  fs.writeFileSync(project, customized);
+  assert.equal(setup(false).project, project);
+  assert.equal(fs.readFileSync(project, "utf8"), customized);
+  assert.deepEqual(fs.readdirSync(projectsDir).filter(name => name.endsWith(".json")), [path.basename(project)]);
+});
+
+test("Antigravity setup honors a custom route workspace", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "mesh-setup-override-"));
+  t.after(() => fs.rmSync(home, {recursive:true, force:true}));
+  const workspace = path.join(home, "自定义项目 #1");
+  fs.mkdirSync(path.join(home, ".gemini", "config"), {recursive:true});
+  const report = runSetup({homeDir:home, env:{AGENT_MESH_DEFAULT_WORKSPACE:workspace}});
+  const file = report.installed.find(entry => entry.harness === "antigravity").project;
+  const project = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(fileURLToPath(project.projectResources.resources[0].folderUri), workspace);
+  assert.equal(fs.existsSync(path.join(home, ".mesh-harness", "workspace")), false);
 });

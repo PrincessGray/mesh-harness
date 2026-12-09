@@ -62,9 +62,13 @@ test("CLI help, version and invalid flags exit without starting a service", asyn
 test("install dry-run does not write; npx install keeps host entrypoints after cache removal", async t => {
   const { dir, env, run } = await sandbox(t);
   await mkdir(env.CODEX_HOME);
+  await mkdir(path.join(dir, ".gemini", "antigravity"), {recursive:true});
+  env.AGENT_MESH_DEFAULT_WORKSPACE = "";
+  const projects = path.join(dir, ".gemini", "config", "projects");
   const config = path.join(env.CODEX_HOME, "config.toml");
   const preview = JSON.parse(await run("install", "--dry-run"));
   assert.equal(preview.dryRun, true);
+  await assert.rejects(access(projects), {code:"ENOENT"});
   await assert.rejects(access(config), { code: "ENOENT" });
   const cached = path.join(dir, "_npx", "fixture", "node_modules", pkg.name);
   for (const file of ["package.json", ...pkg.files]) {
@@ -72,7 +76,14 @@ test("install dry-run does not write; npx install keeps host entrypoints after c
     await cp(path.join(root, file), path.join(cached, file), {recursive:true});
   }
   const installed = await exec(process.execPath, [path.join(cached, pkg.bin["mesh-harness"]), "install", "--no-restart"], { env, windowsHide: true });
-  assert.ok(JSON.parse(installed.stdout).restarts.some(r => r.harness === "codex" && r.reason === "no_restart"));
+  const report = JSON.parse(installed.stdout);
+  assert.ok(report.restarts.some(r => r.harness === "codex" && r.reason === "no_restart"));
+  const projectFile = report.installed.find(item => item.harness === "antigravity").project;
+  assert.equal(path.dirname(projectFile), projects);
+  const project = JSON.parse(await readFile(projectFile, "utf8"));
+  assert.equal(project.name, "AgentMesh Route");
+  assert.equal(fileURLToPath(project.projectResources.resources[0].folderUri), path.join(dir, ".mesh-harness", "workspace"));
+  assert.deepEqual(project.permissionGrants, {v2Migrated:true});
   await rename(cached, cached + "-evicted");
   const configText = await readFile(config, "utf8");
   assert.doesNotMatch(configText, /_npx/);

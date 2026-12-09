@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {createAntigravityAdapter} from "./antigravity.mjs";
-import {projectForWorkspace, readAntigravityProjects} from "./antigravity-projects.mjs";
+import {defaultWorkspace, absoluteDirectory} from "../create-workspace.mjs";
+import {ensureAntigravityProject, projectForWorkspace, readAntigravityProjects} from "./antigravity-projects.mjs";
 import {uuid} from "../addresses.mjs";
 
 const run = promisify(execFile);
@@ -37,7 +38,8 @@ async function createViaRpc(url, token, projectId, {title,model,prompt}, request
   if (!res.ok) {
     await res.body?.cancel();
     if (res.status === 401 || res.status === 403) return {clearHost:true};
-    if ([400, 404, 405, 415, 501].includes(res.status)) return {};
+    if (res.status === 400 || res.status === 404) return {projectRejected:true};
+    if ([405, 415, 501].includes(res.status)) return {};
     throw Error("Antigravity 建会话 RPC 返回 HTTP " + res.status + "，请检查桌面宿主");
   }
   const result = await res.json().catch(() => null);
@@ -53,13 +55,26 @@ export async function createDesktopConversation(input, {
   const token = env.ANTIGRAVITY_CSRF_TOKEN;
   const url = address && rpcUrl(address);
   let clearHost = Boolean(address && !url);
+  let cliCwd = input.cwd;
   if (url && token) {
-    const project = projectForWorkspace(await readAntigravityProjects(projectsDir), input.cwd, input.project_id);
-    if (project) {
-      const result = await createViaRpc(url, token, project.id, input, request);
-      if (result.id) return result.id;
-      clearHost = result.clearHost;
+    const routeDirectory = defaultWorkspace(os.homedir(), env);
+    const cwd = input.cwd ?? routeDirectory;
+    if (!absoluteDirectory(cwd)) throw Error("Antigravity 项目工作区必须是绝对路径");
+
+    const existing = projectForWorkspace(await readAntigravityProjects(projectsDir), cwd, input.project_id);
+    const project = existing ?? await ensureAntigravityProject({
+      projectsDir, cwd,
+      ...(absoluteDirectory(routeDirectory) && path.relative(cwd, routeDirectory) === "" && {name: "AgentMesh Route"}),
+    });
+    if (!existing && !cliCwd) cliCwd = project.folders[0] ?? cwd;
+    let result = await createViaRpc(url, token, project.id, input, request);
+    if (!existing && result.projectRejected) {
+      // Setup or the desktop may have registered the Route project since the first lookup.
+      const route = projectForWorkspace(await readAntigravityProjects(projectsDir));
+      if (route && route.id !== project.id) result = await createViaRpc(url, token, route.id, input, request);
     }
+    if (result.id) return result.id;
+    clearHost = result.clearHost;
   }
   const args = [...(win ? ["agentapi"] : []), "new-conversation"];
   if (input.model) args.push("--model=" + input.model);
@@ -69,7 +84,7 @@ export async function createDesktopConversation(input, {
   const cliEnv = clearHost ? Object.fromEntries(Object.entries(env).filter(([key]) =>
     !["ANTIGRAVITY_LS_ADDRESS","ANTIGRAVITY_CSRF_TOKEN"].includes(key.toUpperCase()))) : env;
   let stdout;
-  try { ({stdout} = await runCli(bin, args, {...cliOptions, env:cliEnv, ...(input.cwd && {cwd:input.cwd})})); }
+  try { ({stdout} = await runCli(bin, args, {...cliOptions, env:cliEnv, ...(cliCwd && {cwd:cliCwd})})); }
   catch (err) {
     const exit = Number.isInteger(err.code) ? "，退出码 " + err.code : "";
     throw Error("Antigravity agentapi 新建会话失败" + exit + "。请检查桌面宿主的登录与权限");

@@ -53,7 +53,7 @@ test("desktop RPC binds the matching project and sends the first prompt once",as
   await create(cwd,"outer","outer");
   assert.deepEqual(used,["inner","outer","route","route","outer"]);
 });
-test("missing host transport, missing project or unsupported RPC safely falls back to agentapi with cwd",async t=>{
+test("missing host transport or unsupported RPC safely falls back to agentapi with cwd",async t=>{
   const {cwd,projectsDir}=await fixture(t);
   const opts={cwd,title:"标题",model:"flash",prompt:"第一条"};
   const calls=[];
@@ -63,10 +63,86 @@ test("missing host transport, missing project or unsupported RPC safely falls ba
   };
   const forbidden=()=>assert.fail("unexpected RPC");
   assert.equal(await createDesktopConversation(opts,{projectsDir,env:{},request:forbidden,runCli}),created);
-  assert.equal(await createDesktopConversation(opts,{projectsDir:path.join(cwd,"unregistered"),env,request:forbidden,runCli}),created);
   assert.equal(await createDesktopConversation(opts,{projectsDir,env,request:async()=>new Response(null,{status:404}),runCli}),created);
   assert.equal(await createDesktopConversation(opts,{projectsDir,env,request:async()=>{throw Object.assign(Error(),{cause:{code:"ECONNREFUSED"}});},runCli}),created);
-  assert.equal(calls.length,4);
+  assert.equal(calls.length,3);
+});
+test("fresh workspaces are registered before RPC and reused, including the configured Route directory", async t => {
+  const {root}=await fixture(t);
+  const routeCwd=path.join(root,"route # 空间");
+  for (const [title,cwd,name] of [
+    ["folder",path.join(root,"项目 A#"),"项目 A#"],
+    ["no-cwd",undefined,"AgentMesh Route"],
+    ["resolved-route",routeCwd,"AgentMesh Route"],
+  ]) {
+    const projectsDir=path.join(root,title), ids=[];
+    const request=async (_url,init)=>{
+      const body=JSON.parse(init.body);
+      const record=JSON.parse(await fs.readFile(path.join(projectsDir,body.projectId+".json"),"utf8"));
+      assert.equal(record.name,name);
+      assert.deepEqual(record.projectResources.resources,[{folderUri:pathToFileURL(cwd ?? routeCwd).href}]);
+      assert.deepEqual(record.permissionGrants,{v2Migrated:true});
+      assert.deepEqual(body.prompt,[{text:"first"}]);
+      ids.push(record.id);
+      return Response.json({conversation:{id:created}});
+    };
+    const options={projectsDir,env:{...env,AGENT_MESH_DEFAULT_WORKSPACE:routeCwd},request,
+      runCli:()=>assert.fail("project RPC should succeed")};
+    for(let i=0;i<2;i++) assert.equal(await createDesktopConversation({cwd,prompt:"first"},options),created);
+    assert.equal(ids.length,2);
+    assert.equal(ids[0],ids[1]);
+    assert.deepEqual((await fs.readdir(projectsDir)).filter(f=>f.endsWith(".json")),[ids[0]+".json"]);
+  }
+});
+
+test("a cold project tries a distinct Route once on 400/404, then uses the official CLI when necessary", async t => {
+  const {root}=await fixture(t);
+  for(const [code,routeWorks] of [[400,true],[404,false]]) {
+    const projectsDir=path.join(root,"projects-"+code);
+    const cwd=path.join(root,"unregistered-"+code);
+    const calls=[];
+    const request=async (_url,init)=>{
+      const {projectId}=JSON.parse(init.body);
+      calls.push(projectId);
+      if(calls.length===1) {
+        assert.deepEqual((await fs.readdir(projectsDir)).filter(f=>f.endsWith(".json")),[projectId+".json"]);
+        // A separate setup/desktop process publishes the loaded Route before the first rejection arrives.
+        const data={id:"loaded-route",name:"AgentMesh Route",projectResources:{resources:[]}};
+        await fs.writeFile(path.join(projectsDir,"loaded-route.json"),JSON.stringify(data));
+        return new Response(null,{status:code});
+      }
+      assert.equal(projectId,"loaded-route");
+      return routeWorks?Response.json({conversation:{id:created}}):new Response(null,{status:404});
+    };
+    const runCli=async (_bin,args,opts)=>{
+      assert.equal(opts.cwd,cwd);
+      assert.equal(args.at(-1),"first");
+      calls.push("cli");
+      return {stdout:created};
+    };
+    assert.equal(await createDesktopConversation({cwd,prompt:"first"},{env,projectsDir,request,runCli}),created);
+    assert.equal(calls.length,routeWorks?2:3);
+    assert.deepEqual(calls.slice(1),routeWorks?["loaded-route"]:["loaded-route","cli"]);
+    assert.notEqual(calls[0],"loaded-route");
+  }
+});
+
+test("a cold Route never retries its own ID and an uncertain native receipt never replays the prompt", async t => {
+  const {root}=await fixture(t);
+  const projectsDir=path.join(root,"cold-route-projects");
+  const opts={projectsDir,env:{...env,AGENT_MESH_DEFAULT_WORKSPACE:path.join(root,"route-cwd")}};
+  let attempts=0,cli=0;
+  const runCli=async (_bin,_args,{cwd})=>{
+    assert.equal(cwd,opts.env.AGENT_MESH_DEFAULT_WORKSPACE);
+    assert.ok((await fs.stat(cwd)).isDirectory());
+    cli++;return {stdout:created};
+  };
+  await createDesktopConversation({prompt:"first"},{...opts,runCli,request:async()=>{attempts++;return new Response(null,{status:404});}});
+  assert.equal(attempts,1);assert.equal(cli,1);
+  const lostReceipt=async()=>{attempts++;return Response.json({});};
+  await assert.rejects(createDesktopConversation({cwd:path.join(root,"other"),prompt:"first"},
+    {...opts,projectsDir:path.join(root,"other-projects"),request:lostReceipt,runCli}),/未返回有效会话 ID/);
+  assert.equal(attempts,2);assert.equal(cli,1);
 });
 test("uncertain creation never triggers a duplicate; invalid host credentials stay out of the fallback",async t=>{
   const {cwd,projectsDir}=await fixture(t);
