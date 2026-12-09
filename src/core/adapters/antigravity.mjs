@@ -1,3 +1,4 @@
+import {createHostRestarts,workspaceReloadNotice} from "../host-restarts.mjs";
 import { SEND_MODES } from "../mesh-modes.mjs";
 import path from "node:path";
 import os from "node:os";
@@ -12,6 +13,7 @@ import {integer} from "../history.mjs";
 
 import {uuid,resolveActive,routeHeader} from "../addresses.mjs";
 import {antigravityDirectory} from "./antigravity-directory.mjs";
+const workspaceHost = {name:"antigravity",harnessLabel:"Antigravity",workspaceReload:"restart_required"};
 const now=()=>new Date().toISOString();
 function decode(e) {
   const text=typeof e.content==="string"?e.content.trim():typeof e.text==="string"?e.text.trim():"";
@@ -29,6 +31,7 @@ export function createAntigravityAdapter(options={}) {
   const brain=options.brainDir||process.env.AGY_BRAIN_DIR||path.join(os.homedir(),".gemini","antigravity","brain");
   const directory=options.stateDirectory||path.join(options.codexHome||process.env.CODEX_HOME||path.join(os.homedir(),".codex"),"codex-bridge");
 
+  const restarts = createHostRestarts(options);
   const ledger=path.join(directory,"antigravity.sqlite");
   let connection;
   function db(){
@@ -40,13 +43,14 @@ export function createAntigravityAdapter(options={}) {
         mode TEXT NOT NULL,handoff TEXT,origin TEXT,return_turn TEXT,return_status TEXT,reply TEXT,error TEXT,created TEXT NOT NULL,updated TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS queue ON turns(status,thread);
         CREATE TABLE IF NOT EXISTS heartbeat(id INTEGER PRIMARY KEY,at INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS create_requests(id TEXT PRIMARY KEY,title TEXT,model TEXT,prompt TEXT NOT NULL,status TEXT NOT NULL,thread_id TEXT,error TEXT,created TEXT NOT NULL,updated TEXT NOT NULL,cwd TEXT,project_id TEXT);`);
+        CREATE TABLE IF NOT EXISTS create_requests(id TEXT PRIMARY KEY,title TEXT,model TEXT,prompt TEXT NOT NULL,status TEXT NOT NULL,thread_id TEXT,error TEXT,created TEXT NOT NULL,updated TEXT NOT NULL,cwd TEXT,project_id TEXT,workspace_registration TEXT);`);
       initJobs(connection);
       connection.exec("BEGIN IMMEDIATE");
       try {
         const createColumns=connection.prepare("PRAGMA table_info(create_requests)").all().map(c=>c.name);
         if(!createColumns.includes("cwd")) connection.exec("ALTER TABLE create_requests ADD COLUMN cwd TEXT");
         if(!createColumns.includes("project_id")) connection.exec("ALTER TABLE create_requests ADD COLUMN project_id TEXT");
+        if(!createColumns.includes("workspace_registration")) connection.exec("ALTER TABLE create_requests ADD COLUMN workspace_registration TEXT");
         if(!connection.prepare("PRAGMA table_info(turns)").all().some(c=>c.name==="route"))
           connection.exec("ALTER TABLE turns ADD COLUMN route TEXT");
         if(!connection.prepare("PRAGMA table_info(turns)").all().some(c=>c.name==="baseline"))
@@ -183,7 +187,8 @@ export function createAntigravityAdapter(options={}) {
     for(;;){
       const row=db().prepare("SELECT * FROM create_requests WHERE id=?").get(id);
       if(row.status==="completed")return {harness:"antigravity",thread_id:row.thread_id,title:cleanTitle||message.trim().slice(0,40),label:cleanTitle||message.trim().slice(0,40),status:"running",
-        ...(source && {turn_id:id,needs_id:true,return_status:returnStatus})};
+        ...(source && {turn_id:id,needs_id:true,return_status:returnStatus}),
+        ...(row.workspace_registration && {workspace_registration:JSON.parse(row.workspace_registration)})};
       if(row.status==="failed")throw Error(row.error||"新建 Antigravity 会话失败");
       if(!active()&&row.status==="queued")throw Error("Antigravity 桌面端 sidecar 未在线，无法新建会话");
       if(Date.now()>=deadline)throw Error("新建 Antigravity 会话超时");
@@ -196,13 +201,26 @@ export function createAntigravityAdapter(options={}) {
       const req=db().prepare("UPDATE create_requests SET status='creating',updated=? WHERE id=(SELECT id FROM create_requests WHERE status='queued' ORDER BY rowid LIMIT 1) RETURNING *").get(now());
       if(req){
         try{
+          let registration = null;
           const threadId=await createConversation({title:req.title||"",model:req.model||"",prompt:req.prompt,
-            ...(req.cwd && {cwd:req.cwd}), ...(req.project_id && {project_id:req.project_id})});
+            ...(req.cwd && {cwd:req.cwd}), ...(req.project_id && {project_id:req.project_id})}, {
+            onWorkspaceRegistration(event) {
+              registration = event;
+              // Publish as soon as the desktop rejects the new project. The fallback
+              // can outlive its caller; replaying a receipt must not undo "Later".
+              const notice = workspaceReloadNotice(workspaceHost, event, req.cwd);
+              if (notice) {
+                try { restarts.record(notice); registration = {...event, published:true}; }
+                catch (err) { console.error("[mesh workspace restart]", err.code || err.name); }
+              }
+            },
+          });
           const conn=db();
           conn.exec("BEGIN IMMEDIATE");
           try {
             conn.prepare("UPDATE turns SET thread=?,status='running',updated=? WHERE id=? AND status='creating'").run(threadId,now(),req.id);
-            conn.prepare("UPDATE create_requests SET status='completed',thread_id=?,updated=? WHERE id=?").run(threadId,now(),req.id);
+            conn.prepare("UPDATE create_requests SET status='completed',thread_id=?,workspace_registration=?,updated=? WHERE id=?")
+              .run(threadId,registration && JSON.stringify(registration),now(),req.id);
             conn.exec("COMMIT");
           }catch(e){conn.exec("ROLLBACK");throw e;}
         }catch(e){
@@ -269,5 +287,5 @@ export function createAntigravityAdapter(options={}) {
     for(const row of db().prepare("SELECT * FROM turns WHERE status='branch'").all())pollBranch(row);
     return db().prepare("SELECT * FROM turns WHERE origin IS NOT NULL AND status IN ('completed','failed','aborted','ambiguous') AND return_turn IS NULL AND COALESCE(return_status,'')!='blocked'").all().map(view);}
   function markReturn(id,turn){db().prepare("UPDATE turns SET return_turn=?,return_status=?,updated=? WHERE id=?").run(turn.turn_id,turn.status,now(),id);}
-  return {name:"antigravity",isAvailable:()=>existsSync(brain),listThreads,resolveThread,readThread,createThread,send,getTurnStatus,pump,pendingReturns,markReturn,transportOnline:active,close:()=>{connection?.close();connection=null;}};
+  return {...workspaceHost,isAvailable:()=>existsSync(brain),listThreads,resolveThread,readThread,createThread,send,getTurnStatus,pump,pendingReturns,markReturn,transportOnline:active,close:()=>{restarts.close();connection?.close();connection=null;}};
 }

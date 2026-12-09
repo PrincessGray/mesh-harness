@@ -9,6 +9,7 @@
  */
 
 import { createWorkspace } from "./create-workspace.mjs";
+import { createHostRestarts, workspaceReloadNotice } from "./host-restarts.mjs";
 import { routeHeader } from "./addresses.mjs";
 import { createCodexBridge } from "./core.mjs";
 import { createAntigravityAdapter } from "./adapters/antigravity.mjs";
@@ -43,13 +44,14 @@ export function normalizeHarness(name) {
 
 export function createAgentHub(options = {}) {
   const recorded = createRecordedTurns(options);
+  const restarts = createHostRestarts(options);
   const channels = createChannelTurns(options);
   const codex = options.codexBridge || createCodexBridge(options);
   const antigravity = options.antigravityAdapter || createAntigravityAdapter(options);
 
   const adapters = {
     codex: {
-      name: "codex",
+      name: "codex", harnessLabel: "Codex", workspaceReload: "immediate",
       isAvailable: () => true,
       listThreads: async (args) => {
         const res = await codex.listThreads(args);
@@ -76,7 +78,13 @@ export function createAgentHub(options = {}) {
     workbuddy: options.workbuddyAdapter || createWorkBuddyAdapter(options),
     doubao: options.doubaoAdapter || createDoubaoAdapter(options),
     deepseek: options.deepseekAdapter || createDeepSeekAdapter(options),
+    ...options.adapters,
   };
+
+  function registeredHarness(name) {
+    const key = String(name ?? "").trim().toLowerCase();
+    return Object.hasOwn(adapters,key) ? key : normalizeHarness(name);
+  }
 
   function listHarnesses() {
     return Object.values(adapters)
@@ -138,7 +146,7 @@ export function createAgentHub(options = {}) {
   }
 
   async function listThreads({ harness = null, query = "", limit, offset = 0, include_internal = false, localDirectoryOnly = false } = {}) {
-    const h = normalizeHarness(harness);
+    const h = registeredHarness(harness);
     const related = await collectRelatedKeys();
     const start = Math.max(0, Number(offset) || 0);
     if (h) {
@@ -175,7 +183,7 @@ export function createAgentHub(options = {}) {
   }
 
   async function createThread({ harness, source_harness, source_thread, wake_on_return, ...args } = {}) {
-    const host = normalizeHarness(harness);
+    const host = registeredHarness(harness);
     const adapter = adapters[host];
     const create = (args.empty === true && adapter?.createEmptyThread) || adapter?.createThread;
     if (!create) throw Error("新建持久会话仅支持 harness=codex、antigravity、deepseek 或已登录官方 CLI 的 doubao；workbuddy 提供手动创建入口");
@@ -183,14 +191,12 @@ export function createAgentHub(options = {}) {
     const from = source_harness !== undefined || source_thread !== undefined
       ? await endpoint(source_harness, source_thread, true) : null;
     const source = from && {harness: from.harness, thread: from.thread, title: from.label};
-    if (["codex", "antigravity", "deepseek"].includes(host)) {
+    if (adapter.workspaceReload === "immediate" || adapter.workspaceReload === "restart_required") {
       const workspace = await createWorkspace(args.cwd, from, options.defaultWorkspace);
       args.cwd = workspace.cwd;
-      if (host === "antigravity") {
-        // Native project IDs only have meaning inside the originating Harness.
-        delete args.project_id;
-        if (from?.harness === host && workspace.project_id) args.project_id = workspace.project_id;
-      }
+      // A native project ID is only meaningful inside the originating Harness.
+      delete args.project_id;
+      if (from?.harness === host && workspace.project_id) args.project_id = workspace.project_id;
     }
     if (from && !args.empty && typeof args.message === "string" && args.message.trim() && !/^\s*来源：/u.test(args.message)) {
       const body = args.message;
@@ -201,16 +207,30 @@ export function createAgentHub(options = {}) {
       args.message = routeHeader({from}) + "\n\n" + body;
     }
     const policy = deliveryPolicy({mode: "task", wait: args.wait, wake_on_return});
-    return create.call(adapter, {...args, source, suppressReturn: !source || !policy.wake_on_return});
+    const result = await create.call(adapter, {...args, source, suppressReturn: !source || !policy.wake_on_return});
+    if (!result?.workspace_registration) return result;
+    const {workspace_registration: registration, ...receipt} = result;
+    const notice = workspaceReloadNotice({...adapter, name:host}, registration, args.cwd);
+    if (notice) {
+      receipt.restart_recommended = {harness:host, workspace_name:notice.workspace_name, reason:notice.reason};
+      if (!registration.published) {
+        try { restarts.record(notice); }
+        catch (error) {
+          // The chat already exists; keep its ID even if the dashboard store is unavailable.
+          receipt.restart_notice_error = "无法保存待重启提示：" + error.message;
+        }
+      }
+    }
+    return receipt;
   }
 
   async function readThread({ harness = "codex", ...rest } = {}) {
-    const h = normalizeHarness(harness) || "codex";
+    const h = registeredHarness(harness) || "codex";
     return adapters[h].readThread(rest);
   }
 
   async function endpoint(harness, reference, includeWorkspace = false) {
-    const host=normalizeHarness(harness);
+    const host=registeredHarness(harness);
     if(!host || !reference)throw Error("跨端投递需要来源和目标的宿主与会话标题");
     const row=await adapters[host].resolveThread(reference, {workspace:includeWorkspace});
     return {harness:host,thread:row.thread_id,label:row.label || row.title || row.thread_id,
@@ -296,7 +316,7 @@ export function createAgentHub(options = {}) {
       const original = getTurnStatus({turnId:reply_to});
       const route=await reverseRoute(original);
       for(const [host,ref,end] of [[source_harness,source_thread,route.from],[harness,thread,route.to]]) {
-        if(host && normalizeHarness(host)!==end.harness)throw Error("指定宿主与原交接不符");
+        if(host && registeredHarness(host)!==end.harness)throw Error("指定宿主与原交接不符");
         if(ref && (await endpoint(end.harness,ref)).thread!==end.thread)throw Error("指定会话与原交接不符");
       }
       let linked = false;
@@ -325,7 +345,7 @@ export function createAgentHub(options = {}) {
     return {...turn,return_dispatch_status:turn.return_status,return_status:receipt?.status??turn.return_status};
   }
   function getTurnStatus({ turnId = null, harness = null } = {}) {
-    const h = harness === "channel" ? harness : normalizeHarness(harness);
+    const h = harness === "channel" ? harness : registeredHarness(harness);
     if (turnId) {
       if (turnId.startsWith("cloud_") || h === "channel") {
         const turn = channels.getTurnStatus({turnId});
@@ -464,8 +484,9 @@ export function createAgentHub(options = {}) {
   }
   return {
     pumpReturns,listHarnesses,createThread,resolveEndpoint:endpoint,
+    listHostRestarts: restarts.list, dismissHostRestart: restarts.dismiss,
     sendChannelTurn,cloudContext,syncChannelReceipt,pendingChannelMessages:channels.pendingMessages,
-    findInboundTurn(harness,idempotencyKey) { return adapters[normalizeHarness(harness)].getTurnStatus({idempotencyKey}); },
+    findInboundTurn(harness,idempotencyKey) { return adapters[registeredHarness(harness)].getTurnStatus({idempotencyKey}); },
     listThreads,
     readThread,
     sendMessage,
@@ -475,6 +496,7 @@ export function createAgentHub(options = {}) {
     listHandoffs: (args) => codex.listHandoffs(args),
     getHandoff: (id) => codex.getHandoff(id),
     close() {
+      restarts.close();
       recorded.close();
       channels.close();
       for (const a of Object.values(adapters)) a.close?.();

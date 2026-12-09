@@ -49,7 +49,7 @@ async function createViaRpc(url, token, projectId, {title,model,prompt}, request
 }
 
 export async function createDesktopConversation(input, {
-  env = process.env, projectsDir, request = fetch, runCli = run,
+  env = process.env, projectsDir, request = fetch, runCli = run, onWorkspaceRegistration,
 } = {}) {
   const address = env.ANTIGRAVITY_LS_ADDRESS;
   const token = env.ANTIGRAVITY_CSRF_TOKEN;
@@ -69,6 +69,10 @@ export async function createDesktopConversation(input, {
     if (!existing && !cliCwd) cliCwd = project.folders[0] ?? cwd;
     let result = await createViaRpc(url, token, project.id, input, request);
     if (!existing && result.projectRejected) {
+      if (project.created) onWorkspaceRegistration?.({
+        created: true, loaded: false, workspace_name: project.name, cwd: project.folders[0],
+        reason: "新工作区配置已保存，桌面端尚未加载",
+      });
       // Setup or the desktop may have registered the Route project since the first lookup.
       const route = projectForWorkspace(await readAntigravityProjects(projectsDir));
       if (route && route.id !== project.id) result = await createViaRpc(url, token, route.id, input, request);

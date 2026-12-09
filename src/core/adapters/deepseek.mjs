@@ -231,7 +231,7 @@ export function createDeepSeekAdapter(options={}){
       throw Error("DSH 未确认空白会话，请检查桌面插件版本后重试");
     throw Error("DSH 创建结果待确认，请按会话 ID 核对："+creation.session_id);
   }
-  return {name:"deepseek",createEmptyThread:args=>createSession(args,false),createThread:args=>createSession(args,true),isAvailable:()=>existsSync(path.join(home,"sessions")),...directory,send,getTurnStatus,pendingReturns,markReturn,
+  return {name:"deepseek",harnessLabel:"DeepSeek Harness",workspaceReload:"immediate",createEmptyThread:args=>createSession(args,false),createThread:args=>createSession(args,true),isAvailable:()=>existsSync(path.join(home,"sessions")),...directory,send,getTurnStatus,pendingReturns,markReturn,
     close:()=>{connection?.close();connection=null;}};
 }
 

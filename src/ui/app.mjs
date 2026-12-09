@@ -3,6 +3,7 @@ import { createDirectDrafts, directRoutes, directSubtitle, directComposerState, 
 import { displayMessage, escapeHtml as esc, groupMentions, renderMarkdown } from "./markdown.mjs";
 
 import {noteHtml, attachmentLabels, attachFiles, bindComposer, encodeFiles} from "./channel-tools.mjs";
+import { bindHostRestartBanner } from "./host-restarts.mjs";
 import { openGroupEditor } from "./group-editor.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -1857,6 +1858,11 @@ window.addEventListener("storage", event => {
   updateAccount(latest);
   refreshIdentity().catch(e => notify(e.message));
 });
+const refreshHostRestarts = bindHostRestartBanner({$, api, notify});
+void refreshHostRestarts();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void refreshHostRestarts();
+});
 const initialIdentity = refreshIdentity();
 Promise.allSettled([initialIdentity, loadRooms(), loadThreads()]).then((results) => {
   for (const r of results)
@@ -1875,6 +1881,7 @@ setInterval(() => {
 }, 2500);
 let syncingChannels=false;
 setInterval(async()=>{
+  if (!document.hidden) void refreshHostRestarts();
   if (syncingChannels || document.hidden || (tab!=="messages" && !["contact","direct"].includes(view?.kind) && !directDrafts.hasWaiting()) || !account.configured) return;
   syncingChannels=true;
   try {await loadChannels(true);} catch {} finally {syncingChannels=false;}

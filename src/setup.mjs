@@ -4,7 +4,8 @@
  * Auto-detects installed harnesses (Codex, Antigravity, DeepSeek Harness),
  * wires MCP / Sidecar / Plugin configs idempotently, and installs per-host Skills.
  */
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -108,6 +109,7 @@ function detectOnDemandClis(env = process.env) {
   ];
 }
 
+const execAsync = promisify(execFile);
 const HOST_RESTART_SPECS = {
   codex: {
     winProcess: "Codex",
@@ -126,65 +128,62 @@ const HOST_RESTART_SPECS = {
   },
 };
 
-export function defaultRestartHost(harness, { platform = process.platform, env = process.env } = {}) {
+// Installation schedules a restart so its calling host can finish. A dashboard
+// request waits for the same launch command to exit before clearing its notice.
+export function defaultRestartHost(harness, { platform = process.platform, env = process.env, waitForExit = false, runAsync = execAsync } = {}) {
+  if (!Object.hasOwn(HOST_RESTART_SPECS, harness)) return {harness, status:"unsupported"};
   const spec = HOST_RESTART_SPECS[harness];
-  if (!spec) return { harness, status: "unsupported" };
+  const stopped = {harness, status:"not_running"};
+
+  function whenRunning(command, args, restart) {
+    const options = {env, encoding:"utf8", windowsHide:true, timeout:5000};
+    if (waitForExit) {
+      return runAsync(command, args, options).then(({stdout}) => restart(stdout.trim()), () => stopped);
+    }
+    let result;
+    try { result = execFileSync(command, args, options); } catch { return stopped; }
+    return restart(result.trim());
+  }
+
+  function launch(command, args, target) {
+    if (waitForExit) {
+      return runAsync(command, args, {env, windowsHide:true, timeout:30000})
+        .then(() => ({harness, status:"restarted", target}), () => ({harness, status:"failed"}));
+    }
+    const child = spawn(command, args, {env, detached:true, stdio:"ignore", windowsHide:true});
+    child.unref();
+    return {harness, status:"scheduled", target};
+  }
 
   if (platform === "win32") {
     const powershell = path.join(env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const procName = spec.winProcess.replace(/'/g, "''");
-    let runningPath = "";
-    try {
-      const out = execFileSync(
-        powershell,
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `$p = Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { if ($p.Path) { $p.Path } else { 'RUNNING' } }`,
-        ],
-        { encoding: "utf8", windowsHide: true, timeout: 5000 }
-      ).trim();
-      runningPath = out;
-    } catch {
-      runningPath = "";
-    }
-    if (!runningPath) return { harness, status: "not_running" };
-
-    const launchTarget = spec.winLaunch || (runningPath !== "RUNNING" ? runningPath : spec.winFallbackExe?.(env) || "");
-    if (!launchTarget) return { harness, status: "skipped", reason: "launch_target_not_found" };
-
-    const safeTarget = launchTarget.replace(/'/g, "''");
-    const psScript = [
-      "Start-Sleep -Seconds 2",
-      `Stop-Process -Name '${procName}' -Force -ErrorAction SilentlyContinue`,
-      "Start-Sleep -Seconds 1",
-      `Start-Process -FilePath '${safeTarget}'`,
-    ].join("; ");
-
-    const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psScript], {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
+    const flags = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"];
+    const lookup = `$p = Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { if ($p.Path) { $p.Path } else { 'RUNNING' } }`;
+    return whenRunning(powershell, [...flags, lookup], runningPath => {
+      if (!runningPath) return stopped;
+      const target = spec.winLaunch || (runningPath !== "RUNNING" ? runningPath : spec.winFallbackExe?.(env));
+      if (!target) return {harness, status:"skipped", reason:"launch_target_not_found"};
+      const safeTarget = target.replace(/'/g, "''");
+      const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "Start-Sleep -Seconds 2",
+        `Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | ForEach-Object { $targetPid = $_.Id; try { Stop-Process -InputObject $_ -Force -ErrorAction Stop } catch { if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) { throw } } }`,
+        "Start-Sleep -Seconds 1",
+        `Start-Process -FilePath '${safeTarget}' -ErrorAction Stop`,
+      ].join("; ");
+      return launch(powershell, [...flags, script], target);
     });
-    child.unref();
-    return { harness, status: "scheduled", target: launchTarget };
   }
 
   if (platform === "darwin") {
-    try {
-      execFileSync("pgrep", ["-x", spec.macApp], { stdio: "ignore", timeout: 3000 });
-    } catch {
-      return { harness, status: "not_running" };
-    }
-    const app = spec.macApp.replace(/"/g, '\\"');
-    const sh = `sleep 2; osascript -e 'quit app "${app}"' >/dev/null 2>&1; sleep 1; open -a "${app}"`;
-    const child = spawn("/bin/sh", ["-c", sh], { detached: true, stdio: "ignore" });
-    child.unref();
-    return { harness, status: "scheduled", target: spec.macApp };
+    return whenRunning("pgrep", ["-x", spec.macApp], () => {
+      const app = spec.macApp.replace(/"/g, '\\"');
+      const script = `sleep 2 && osascript -e 'quit app "${app}"' >/dev/null && sleep 1 && open -a "${app}"`;
+      return launch("/bin/sh", ["-c", script], spec.macApp);
+    });
   }
-
-  return { harness, status: "unsupported", reason: `platform ${platform}` };
+  return {harness, status:"unsupported", reason:`platform ${platform}`};
 }
 
 export function runSetup(options = {}) {

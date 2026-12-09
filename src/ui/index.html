@@ -64,7 +64,34 @@
       font-size: 13px; -webkit-font-smoothing: antialiased;
     }
     button, input, select, textarea { font: inherit; color: inherit; }
-    .app { display: flex; height: 100vh; width: 100vw; }
+    body {display:flex;flex-direction:column}
+    .app {display:flex;flex:1;min-height:0;width:100%}
+    .host-restart {
+      flex:none; display:grid; grid-template-columns:16px minmax(0,1fr) auto; align-items:center;
+      gap:4px 10px; padding:5px 14px; border-bottom:1px solid var(--border);
+      background:color-mix(in srgb,var(--accent) 7%,var(--panel)); color:var(--ink);
+    }
+    .host-restart-icon {color:var(--accent)}
+    .host-restart-message {
+      min-width:0; overflow:hidden; overflow-wrap:anywhere; line-height:1.55;
+      display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    }
+    .host-restart-actions {display:flex;gap:4px;align-items:center}
+    .host-restart-actions button {
+      min-height:30px; padding:3px 10px; border:1px solid transparent; border-radius:6px;
+      color:var(--muted); background:transparent; cursor:pointer; font-size:12px; font-weight:500;
+    }
+    .host-restart-actions .host-restart-primary {
+      border-color:var(--border-strong); color:var(--ink); background:var(--elevated);
+    }
+    .host-restart-actions button:hover:not(:disabled) {background:var(--active);color:var(--ink)}
+    .host-restart-actions button:disabled {cursor:wait;opacity:.65}
+    @media(max-width:520px) {
+      .host-restart {grid-template-columns:16px minmax(0,1fr);padding:7px 12px;align-items:start}
+      .host-restart-icon {margin-top:2px}
+      .host-restart-actions {grid-column:2}
+      .host-restart-actions button {min-height:32px}
+    }
 
     /* Left Sidebar */
     .sidebar {
@@ -645,6 +672,14 @@
   </style>
 </head>
 <body>
+  <aside class="host-restart" id="hostRestartBanner" aria-label="宿主重启建议" hidden>
+    <svg class="host-restart-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v2M3 7v10a2 2 0 0 0 2 2h6"/><path d="M21 14a4 4 0 1 0 .3 4M21 11.5v3.3h-3.3"/></svg>
+    <span class="host-restart-message" id="hostRestartMessage" role="status"></span>
+    <div class="host-restart-actions">
+      <button type="button" class="host-restart-primary" id="restartHost">立即重启</button>
+      <button type="button" id="dismissHostRestart">稍后</button>
+    </div>
+  </aside>
   <div class="app">
     <!-- Left Sidebar -->
     <aside class="sidebar">

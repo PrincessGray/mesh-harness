@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { forDisplay, formatMcpResult } from "../core/addresses.mjs";
+import { defaultRestartHost } from "../setup.mjs";
 import { TOOLS } from "../mesh-tool-definitions.mjs";
 import { getCloudHubConfig, setCloudHubConfig, clearCloudHubConfig } from "../cloud/config.mjs";
 import { callCloudHub, routedTurnStatus, channelScope, listAgentChannels, acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
@@ -31,7 +32,8 @@ function sendJson(res, status, data, raw = false) {
   res.end(JSON.stringify(result, null, 2));
 }
 
-export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, server = http.createServer(), dataDir, resumePairs = false }) {
+export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, server = http.createServer(), dataDir, resumePairs = false, restartHost = defaultRestartHost }) {
+  const restarting = new Map();
   // HTTP MCP hosts without native identity can use a credential issued for one
   // canonical session by the local administrator. The shared /mcp endpoint
   // never treats an arbitrary tool argument as proof of identity.
@@ -115,7 +117,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         return res.end(html);
       }
 
-      if (req.method === "GET" && ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/group-editor.mjs", "/ui/channel-tools.mjs"].includes(pathname)) {
+      if (req.method === "GET" && ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/group-editor.mjs", "/ui/channel-tools.mjs", "/ui/host-restarts.mjs"].includes(pathname)) {
         const script = await fs.readFile(new URL(".." + pathname, import.meta.url));
         res.writeHead(200, {"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-cache"});
         return res.end(script);
@@ -217,6 +219,42 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         if (auth !== `Bearer ${token}`) {
           return sendJson(res, 401, { error: "unauthorized" });
         }
+      }
+
+      if (pathname === "/api/host-restarts" && req.method === "GET") {
+        return sendJson(res, 200, {pending:bridge.listHostRestarts?.() ?? []}, true);
+      }
+      const hostAction = /^\/api\/host-restarts\/([a-z0-9_-]+)\/(restart|dismiss)$/.exec(pathname);
+      if (hostAction && req.method === "POST") {
+        if (!token) return sendJson(res, 403, {error:"操作宿主需要本机管理员凭据"});
+        const [, harness, action] = hostAction;
+        const {created_at: version} = await readJsonBody(req);
+        const pending = bridge.listHostRestarts();
+        const current = pending.find(item => item.harness === harness);
+        if (!current) return sendJson(res, 200, {ok:true, applied:false, pending}, true);
+        if (version !== undefined && version !== current.created_at) {
+          return sendJson(res, 409, {error:"工作区提醒已更新，请查看最新提醒。"});
+        }
+        let inflight = restarting.get(harness);
+        if (inflight && (action === "dismiss" || inflight.version !== current.created_at)) {
+          return sendJson(res, 409, {error:"宿主正在重启，请稍候。"});
+        }
+        if (action === "dismiss") {
+          return sendJson(res, 200, {ok:true, applied:true, pending:bridge.dismissHostRestart(harness, current.created_at)}, true);
+        }
+        if (!inflight) {
+          const job = Promise.resolve().then(() => restartHost(harness, {waitForExit:true})).then(result => {
+            if (result?.status !== "restarted") {
+              const messages = {unsupported:"当前平台尚未注册此宿主的重启方式。", not_running:"宿主当前未运行，请打开后再试。"};
+              throw Object.assign(Error(messages[result?.status] || "宿主重启失败，请稍后重试。"), {status:result?.status === "unsupported" ? 501 : 503});
+            }
+            bridge.dismissHostRestart(harness, current.created_at);
+          }).finally(() => restarting.delete(harness));
+          inflight = {version:current.created_at, job};
+          restarting.set(harness, inflight);
+        }
+        await inflight.job;
+        return sendJson(res, 200, {ok:true, applied:true, pending:bridge.listHostRestarts()}, true);
       }
 
       if (req.method === "GET" && pathname === "/api/harnesses") {

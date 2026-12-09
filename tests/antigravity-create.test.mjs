@@ -62,8 +62,9 @@ test("missing host transport or unsupported RPC safely falls back to agentapi wi
     assert.equal(options.cwd,cwd);return {stdout:created};
   };
   const forbidden=()=>assert.fail("unexpected RPC");
+  const noRestart=()=>assert.fail("previously registered projects must not prompt for restart");
   assert.equal(await createDesktopConversation(opts,{projectsDir,env:{},request:forbidden,runCli}),created);
-  assert.equal(await createDesktopConversation(opts,{projectsDir,env,request:async()=>new Response(null,{status:404}),runCli}),created);
+  assert.equal(await createDesktopConversation(opts,{projectsDir,env,request:async()=>new Response(null,{status:404}),runCli,onWorkspaceRegistration:noRestart}),created);
   assert.equal(await createDesktopConversation(opts,{projectsDir,env,request:async()=>{throw Object.assign(Error(),{cause:{code:"ECONNREFUSED"}});},runCli}),created);
   assert.equal(calls.length,3);
 });
@@ -87,6 +88,7 @@ test("fresh workspaces are registered before RPC and reused, including the confi
       return Response.json({conversation:{id:created}});
     };
     const options={projectsDir,env:{...env,AGENT_MESH_DEFAULT_WORKSPACE:routeCwd},request,
+      onWorkspaceRegistration:()=>assert.fail("hot-loaded projects need no restart"),
       runCli:()=>assert.fail("project RPC should succeed")};
     for(let i=0;i<2;i++) assert.equal(await createDesktopConversation({cwd,prompt:"first"},options),created);
     assert.equal(ids.length,2);
@@ -100,7 +102,7 @@ test("a cold project tries a distinct Route once on 400/404, then uses the offic
   for(const [code,routeWorks] of [[400,true],[404,false]]) {
     const projectsDir=path.join(root,"projects-"+code);
     const cwd=path.join(root,"unregistered-"+code);
-    const calls=[];
+    const calls=[], registrations=[];
     const request=async (_url,init)=>{
       const {projectId}=JSON.parse(init.body);
       calls.push(projectId);
@@ -120,7 +122,12 @@ test("a cold project tries a distinct Route once on 400/404, then uses the offic
       calls.push("cli");
       return {stdout:created};
     };
-    assert.equal(await createDesktopConversation({cwd,prompt:"first"},{env,projectsDir,request,runCli}),created);
+    assert.equal(await createDesktopConversation({cwd,prompt:"first"},{env,projectsDir,request,runCli,
+      onWorkspaceRegistration:event=>registrations.push(event)}),created);
+    assert.equal(registrations.length,1);
+    const [registration]=registrations;
+    assert.deepEqual(registration,{created:true,loaded:false,cwd,workspace_name:path.basename(cwd),reason:registration.reason});
+    assert.ok(registration.reason);
     assert.equal(calls.length,routeWorks?2:3);
     assert.deepEqual(calls.slice(1),routeWorks?["loaded-route"]:["loaded-route","cli"]);
     assert.notEqual(calls[0],"loaded-route");
@@ -177,11 +184,36 @@ test("old create request ledgers migrate in place and preserve project informati
   const submit=async req=>{calls.push(req);return created;};
   await adapter.pump(()=>{},submit);
   assert.deepEqual(calls,[{title:"老会话",model:"",prompt:"旧消息"}]);
+  assert.equal(adapter.workspaceReload,"restart_required");
   const pending=adapter.createThread({message:"来源：codex / 源\n\n新消息",title:"新会话",model:"flash",cwd,project_id:"outer"});
   await adapter.pump(()=>{},submit);
-  assert.equal((await pending).thread_id,created);
+  const receipt=await pending;
+  assert.equal(receipt.thread_id,created);
+  assert.ok(!Object.hasOwn(receipt,"workspace_registration"));
   assert.deepEqual(calls[1],{title:"新会话",model:"flash",cwd,project_id:"outer",prompt:"来源：codex / 源\n\n新消息"});
   const db=new DatabaseSync(file,{readOnly:true});
   try { const row=db.prepare("SELECT cwd,project_id FROM create_requests WHERE title=?").get("新会话");assert.equal(row.cwd,cwd);assert.equal(row.project_id,"outer"); }
   finally {db.close();}
+});
+
+test("a separate sidecar records a cold workspace in the successful creation receipt",async t=>{
+  let server,sidecar;
+  t.after(()=>{server?.close();sidecar?.close();});
+  const {root}=await fixture(t);
+  const opts={brainDir:path.join(root,"brain"),stateDirectory:path.join(root,"state"),pollMs:5};
+  server=createAntigravityAdapter(opts);
+  sidecar=createAntigravityAdapter(opts);
+  const cwd=path.join(root,"Fresh"), projectsDir=path.join(root,"clean-catalogue");
+  await sidecar.pump(()=>{});
+  const pending=server.createThread({cwd,title:"首条",message:"新建项目"});
+  let deliveries=0;
+  await sidecar.pump(()=>{},(input,events)=>createDesktopConversation(input,{
+    ...events, env, projectsDir, request:async()=>new Response(null,{status:404}),
+    runCli:async()=>{deliveries++;return {stdout:created};},
+  }));
+  const receipt=await pending;
+  assert.equal(deliveries,1);
+  assert.equal(receipt.thread_id,created);
+  assert.equal(receipt.status,"running");
+  assert.deepEqual(receipt.workspace_registration,{published:true,created:true,loaded:false,workspace_name:"Fresh",cwd,reason:"新工作区配置已保存，桌面端尚未加载"});
 });

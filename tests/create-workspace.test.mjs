@@ -22,6 +22,7 @@ async function fixture(t) {
   };
   function adapter(name) {
     return {
+      workspaceReload: {codex:"immediate", antigravity:"restart_required", deepseek:"immediate"}[name],
       resolveThread: async (ref) => {
         if (ref !== "source-id") throw Error("来源会话不存在");
         return {thread_id: ref, label: "源会话", ...known[name]};

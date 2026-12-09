@@ -128,7 +128,7 @@ export const TOOLS = [
   },
   {
     name: "create_thread",
-    description: "在 codex、antigravity、已连接插件的 deepseek 或已登录官方 CLI 的 doubao 新建会话并发送首条消息。WorkBuddy 或缺少 CLI 的豆包返回 manual_required，open_desktop=true 可打开客户端或官网入口。" + returnInstruction,
+    description: "在 codex、antigravity、已连接插件的 deepseek 或已登录官方 CLI 的 doubao 新建会话并发送首条消息。新工作区尚待宿主重启加载时，回执附 restart_recommended，当前会话可继续。WorkBuddy 或缺少 CLI 的豆包返回 manual_required，open_desktop=true 可打开客户端或官网入口。" + returnInstruction,
     inputSchema: {
       type: "object", additionalProperties: false, required: ["harness", "message"],
       properties: {
