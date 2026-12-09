@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {pathToFileURL} from "node:url";
+import {fileURLToPath, pathToFileURL} from "node:url";
 import {DatabaseSync} from "node:sqlite";
 import {createAntigravityAdapter} from "../src/core/adapters/antigravity.mjs";
 import {createDesktopConversation} from "../src/core/adapters/desktop-sidecar.mjs";
@@ -76,19 +76,21 @@ test("fresh workspaces are registered before RPC and reused, including the confi
     ["no-cwd",undefined,"AgentMesh Route"],
     ["resolved-route",routeCwd,"AgentMesh Route"],
   ]) {
-    const projectsDir=path.join(root,title), ids=[];
+    const projectsDir=path.join(root,title), ids=[], registrations=[];
     const request=async (_url,init)=>{
       const body=JSON.parse(init.body);
       const record=JSON.parse(await fs.readFile(path.join(projectsDir,body.projectId+".json"),"utf8"));
       assert.equal(record.name,name);
-      assert.deepEqual(record.projectResources.resources,[{folderUri:pathToFileURL(cwd ?? routeCwd).href}]);
+      assert.equal(record.projectResources.resources.length,1);
+      assert.equal(path.relative(cwd ?? routeCwd,fileURLToPath(record.projectResources.resources[0].folderUri)),"");
+      assert.equal(registrations.length,1,"register a new project before RPC, only once across both calls");
       assert.deepEqual(record.permissionGrants,{v2Migrated:true});
       assert.deepEqual(body.prompt,[{text:"first"}]);
       ids.push(record.id);
       return Response.json({conversation:{id:created}});
     };
     const options={projectsDir,env:{...env,AGENT_MESH_DEFAULT_WORKSPACE:routeCwd},request,
-      onWorkspaceRegistration:()=>assert.fail("hot-loaded projects need no restart"),
+      onWorkspaceRegistration:event=>registrations.push(event),
       runCli:()=>assert.fail("project RPC should succeed")};
     for(let i=0;i<2;i++) assert.equal(await createDesktopConversation({cwd,prompt:"first"},options),created);
     assert.equal(ids.length,2);
@@ -126,8 +128,7 @@ test("a cold project tries a distinct Route once on 400/404, then uses the offic
       onWorkspaceRegistration:event=>registrations.push(event)}),created);
     assert.equal(registrations.length,1);
     const [registration]=registrations;
-    assert.deepEqual(registration,{created:true,loaded:false,cwd,workspace_name:path.basename(cwd),reason:registration.reason});
-    assert.ok(registration.reason);
+    assert.deepEqual(registration,{created:true,loaded:false,cwd,workspace_name:path.basename(cwd),reason:"新工作区配置已保存，重启桌面端后显示在项目列表"});
     assert.equal(calls.length,routeWorks?2:3);
     assert.deepEqual(calls.slice(1),routeWorks?["loaded-route"]:["loaded-route","cli"]);
     assert.notEqual(calls[0],"loaded-route");
@@ -215,5 +216,5 @@ test("a separate sidecar records a cold workspace in the successful creation rec
   assert.equal(deliveries,1);
   assert.equal(receipt.thread_id,created);
   assert.equal(receipt.status,"running");
-  assert.deepEqual(receipt.workspace_registration,{published:true,created:true,loaded:false,workspace_name:"Fresh",cwd,reason:"新工作区配置已保存，桌面端尚未加载"});
+  assert.deepEqual(receipt.workspace_registration,{published:true,created:true,loaded:false,workspace_name:"Fresh",cwd,reason:"新工作区配置已保存，重启桌面端后显示在项目列表"});
 });

@@ -7,8 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
-import {pathToFileURL} from "node:url";
-import {ensureAntigravityProject, readAntigravityProjects} from "../src/core/adapters/antigravity-projects.mjs";
+import {fileURLToPath, pathToFileURL} from "node:url";
+import {antigravityFolderUri, ensureAntigravityProject, readAntigravityProjects} from "../src/core/adapters/antigravity-projects.mjs";
 
 const exec = promisify(execFile);
 const moduleUrl = new URL("../src/core/adapters/antigravity-projects.mjs", import.meta.url).href;
@@ -19,6 +19,13 @@ async function fixture(t) {
   return {root, projectsDir:path.join(root, "config", "projects"), cwd:path.join(root, "团队 #1")};
 }
 
+test("Antigravity folder URIs encode the Windows drive only and preserve UNC and POSIX paths", () => {
+  assert.equal(antigravityFolderUri("C:\\Users\\alice\\codes\\SPA", true), "file:///c%3A/Users/alice/codes/SPA");
+  assert.equal(antigravityFolderUri("d:\\团队\\# file %3A", true), "file:///d%3A/%E5%9B%A2%E9%98%9F/%23%20file%20%253A");
+  assert.equal(antigravityFolderUri("\\\\server\\share\\dir #", true), "file://server/share/dir%20%23");
+  assert.equal(antigravityFolderUri("/C:/dir #", false), "file:///C:/dir%20%23");
+});
+
 test("ensure writes only the native project fields and migration marker, then reuses the same file", async t => {
   const f = await fixture(t);
   const project = ensureAntigravityProject(f);
@@ -27,13 +34,16 @@ test("ensure writes only the native project fields and migration marker, then re
   assert.match(project.id,/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.equal(project.path, path.join(f.projectsDir, project.id+".json"));
   const raw = await fs.readFile(project.path, "utf8");
+  const {folderUri} = JSON.parse(raw).projectResources.resources[0];
+  assert.equal(folderUri, antigravityFolderUri(f.cwd));
+  assert.equal(path.relative(f.cwd, fileURLToPath(folderUri)), "");
   assert.deepEqual(JSON.parse(raw), {id:project.id, name:project.name,
-    projectResources:{resources:[{folderUri:pathToFileURL(f.cwd).href}]},
+    projectResources:{resources:[{folderUri}]},
     permissionGrants:{v2Migrated:true}, settings:{}, isWorkspaceOnly:false});
   assert.ok((await fs.stat(f.cwd)).isDirectory());
-  assert.deepEqual(ensureAntigravityProject(f), {...project, created:false});
+  assert.deepEqual(ensureAntigravityProject(f), {...project, folders:[fileURLToPath(folderUri)], created:false});
   assert.deepEqual(await readAntigravityProjects(f.projectsDir), [{
-    id:project.id, name:project.name, folders:[f.cwd], path:project.path}]);
+    id:project.id, name:project.name, folders:[fileURLToPath(folderUri)], path:project.path}]);
   assert.deepEqual(await fs.readdir(f.projectsDir), [project.id+".json"]);
 });
 

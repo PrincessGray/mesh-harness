@@ -10,6 +10,13 @@ function defaultProjectsDir() { return path.join(os.homedir(), ".gemini", "confi
 const routeName = "AgentMesh Route";
 const isProject = file => file.isFile() && file.name.endsWith(".json");
 
+export function antigravityFolderUri(cwd, windows = process.platform === "win32") {
+  const href = pathToFileURL(cwd, {windows}).href;
+  // VS Code encodes just the drive colon; keep the URL API's escaping for the rest.
+  return windows ? href.replace(/^file:\/\/\/([a-z]):\//i,
+    (_, drive) => "file:///" + drive.toLowerCase() + "%3A/") : href;
+}
+
 function parseProject(filename, raw) {
   let data;
   try { data = JSON.parse(raw); } catch { return null; }
@@ -113,8 +120,9 @@ export function ensureAntigravityProject({projectsDir = defaultProjectsDir(), cw
   mkdirSync(projectsDir, {recursive:true, mode:0o700});
   const id = projectId(cwd, name);
   const filename = path.resolve(projectsDir, id + ".json");
+  const folderUri = antigravityFolderUri(cwd);
   const project = {id, name:name || path.basename(cwd) || routeName,
-    projectResources:{resources:[{folderUri:pathToFileURL(cwd).href}]},
+    projectResources:{resources:[{folderUri}]},
     permissionGrants:{v2Migrated:true}, settings:{}, isWorkspaceOnly:false};
   const temp = path.join(projectsDir, "." + randomUUID() + ".tmp");
   const fd = openSync(temp, "wx", 0o600);

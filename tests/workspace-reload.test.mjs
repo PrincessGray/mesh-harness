@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {mkdtemp, mkdir, rm} from "node:fs/promises";
+import {once} from "node:events";
+import {randomUUID} from "node:crypto";
+import {createServer} from "node:http";
+import {createBridgeHttpServer} from "../src/transport/http.mjs";
+import {createDesktopConversation} from "../src/core/adapters/desktop-sidecar.mjs";
+import {mkdtemp, mkdir, readFile, readdir, rm} from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import {setTimeout as delay} from "node:timers/promises";
@@ -101,4 +106,91 @@ test("the desktop publishes while fallback is running; its late receipt cannot r
   assert.deepEqual(result.restart_recommended,{harness:"antigravity",workspace_name:"项目",reason:"等待桌面加载"});
   assert.equal(result.thread_id,knownId);
   assert.deepEqual(hub.listHostRestarts(),[]);
+});
+
+test("a new Antigravity project accepted by RPC shows one desktop restart notice via MCP and HTTP", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mesh-project-accepted-"));
+  const projectsDir = path.join(root, "projects"), cwd = path.join(root, "workspace");
+  await mkdir(cwd);
+  const opts = {codexHome:root, stateDirectory:root, brainDir:path.join(root, "brain"), pollMs:5};
+  const hub = createAgentHub(opts), worker = createAntigravityAdapter(opts);
+  const calls = [];
+  const rpc = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push({url:req.url, body:JSON.parse(Buffer.concat(chunks))});
+    res.writeHead(200, {"Content-Type":"application/json"});
+    res.end(JSON.stringify({conversation:{id:randomUUID()}}));
+  });
+  const token = "local-test";
+  const mesh = createBridgeHttpServer({bridge:hub, token, dataDir:root});
+  t.after(async () => {
+    for (const server of [rpc, mesh]) {
+      if (server.listening) await new Promise(done => { server.close(done); server.closeAllConnections(); });
+    }
+    worker.close();
+    hub.close();
+    await rm(root, {recursive:true, force:true});
+  });
+
+  const listen = async server => {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    return "http://127.0.0.1:" + server.address().port;
+  };
+  const env = {ANTIGRAVITY_LS_ADDRESS:await listen(rpc), ANTIGRAVITY_CSRF_TOKEN:"test-only",
+    AGENT_MESH_DEFAULT_WORKSPACE:path.join(root, "route")};
+  const url = await listen(mesh);
+  const api = async (pathname, body) => {
+    const response = await fetch(url + pathname, {method:body ? "POST" : "GET",
+      headers:{authorization:"Bearer " + token, "content-type":"application/json"},
+      body:JSON.stringify(body), signal:AbortSignal.timeout(10000)});
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  let cliCalls = 0;
+  const creation = (input, hooks) => createDesktopConversation(input, {...hooks, env, projectsDir,
+    runCli:() => { cliCalls++; throw Error("unexpected CLI fallback"); }});
+  const create = async message => {
+    const {result} = await api("/mcp", {jsonrpc:"2.0", id:1, method:"tools/call", params:{
+      name:"create_thread", arguments:{harness:"antigravity", cwd, message}}});
+    assert.equal(result.isError, false, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  await worker.pump(() => {});
+  let running = true;
+  const sidecar = (async () => {
+    while (running) {
+      await worker.pump(() => {}, creation);
+      await delay(5);
+    }
+  })();
+  try {
+    const notice = {harness:"antigravity", workspace_name:path.basename(cwd),
+      reason:"新工作区配置已保存，重启桌面端后显示在项目列表"};
+    const first = await create("first");
+    assert.deepEqual(first.restart_recommended, notice);
+    const {pending} = await api("/api/host-restarts");
+    assert.equal(pending.length, 1);
+    assert.deepEqual(pending[0], {...notice, harness_label:"Antigravity", cwd, created_at:pending[0].created_at});
+    const dismissed = await api("/api/host-restarts/antigravity/dismiss", {created_at:pending[0].created_at});
+    assert.deepEqual(dismissed, {applied:true, ok:true, pending:[]});
+    assert.ok(!("restart_recommended" in await create("second")));
+    assert.deepEqual((await api("/api/host-restarts")).pending, []);
+    assert.equal(calls.length, 2);
+    const projectId = calls[0].body.projectId;
+    for (const [index, {url, body}] of calls.entries()) {
+      assert.equal(url, "/product.v1.ConversationService/CreateConversation");
+      assert.equal(body.projectId, projectId);
+      assert.deepEqual(body.prompt, [{text:["first", "second"][index]}]);
+    }
+    assert.deepEqual(await readdir(projectsDir), [projectId + ".json"]);
+    const project = JSON.parse(await readFile(path.join(projectsDir, projectId + ".json"), "utf8"));
+    assert.equal(project.id, projectId);
+    assert.equal(project.name, notice.workspace_name);
+    assert.equal(cliCalls, 0);
+  } finally {
+    running = false;
+    await sidecar;
+  }
 });

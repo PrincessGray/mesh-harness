@@ -82,7 +82,7 @@ test("install dry-run does not write; npx install keeps host entrypoints after c
   assert.equal(path.dirname(projectFile), projects);
   const project = JSON.parse(await readFile(projectFile, "utf8"));
   assert.equal(project.name, "AgentMesh Route");
-  assert.equal(fileURLToPath(project.projectResources.resources[0].folderUri), path.join(dir, ".mesh-harness", "workspace"));
+  assert.equal(path.relative(path.join(dir, ".mesh-harness", "workspace"), fileURLToPath(project.projectResources.resources[0].folderUri)), "");
   assert.deepEqual(project.permissionGrants, {v2Migrated:true});
   await rename(cached, cached + "-evicted");
   const configText = await readFile(config, "utf8");

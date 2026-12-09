@@ -161,7 +161,7 @@ test("Antigravity setup registers the fallback project once and reports its file
   assert.equal(path.dirname(project), projectsDir);
   const original = JSON.parse(fs.readFileSync(project, "utf8"));
   assert.equal(original.name, "AgentMesh Route");
-  assert.equal(fileURLToPath(original.projectResources.resources[0].folderUri), workspace);
+  assert.equal(path.relative(workspace, fileURLToPath(original.projectResources.resources[0].folderUri)), "");
   assert.deepEqual(original.permissionGrants, {v2Migrated:true});
   assert.ok(fs.statSync(workspace).isDirectory());
   // A reinstall must preserve grants managed in Antigravity.
@@ -181,6 +181,6 @@ test("Antigravity setup honors a custom route workspace", (t) => {
   const report = runSetup({homeDir:home, env:{AGENT_MESH_DEFAULT_WORKSPACE:workspace}});
   const file = report.installed.find(entry => entry.harness === "antigravity").project;
   const project = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.equal(fileURLToPath(project.projectResources.resources[0].folderUri), workspace);
+  assert.equal(path.relative(workspace, fileURLToPath(project.projectResources.resources[0].folderUri)), "");
   assert.equal(fs.existsSync(path.join(home, ".mesh-harness", "workspace")), false);
 });
