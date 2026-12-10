@@ -455,10 +455,9 @@ function rowList(id, rows, type, describe, missing) {
     items
       .map(
         (x, i) =>
-          '<button class="row-item ' +
-          ((view?.kind === type && view.id === x.id) ||
-            (type === "peer" && (view?.kind === "direct" && view.id === x.id || view?.kind === "contact" && peerKey(view.data) === x.id)) ? "selected" : "") +
-          '"' + (type === "thread" ? ' draggable="true"' : "") +
+          '<button class="row-item' +
+          (view?.kind === type && view.id === x.id ? ' selected" aria-current="true"' : '"') +
+          (type === "thread" ? ' draggable="true"' : "") +
           ' data-index="' +
           i +
           '"><span class="avatar-circle">' +
@@ -795,7 +794,17 @@ function paintLists() {
     threads === null ? (threadError || "正在读取会话…") : "没有匹配的会话",
   );
 }
+let externalSearchOpen = false;
+const sidebarQueries = { external:"", messages:"" };
+function paintSearch() {
+  const network = tab === "messages";
+  $("searchBox").hidden = !network && !externalSearchOpen;
+  $("searchBtn").hidden = network;
+  $("searchBtn").setAttribute("aria-expanded", String(externalSearchOpen));
+  $("search").placeholder = network ? "搜索聊天与联系人" : "搜索会话";
+}
 function paintNavigation() {
+  paintSearch();
   $("paneMessages").hidden = tab !== "messages";
   $("paneExternal").hidden = tab !== "external";
   for (const btn of document.querySelectorAll("[data-tab]"))
@@ -804,6 +813,10 @@ function paintNavigation() {
     btn.classList.toggle("active", btn.dataset.h === filter);
 }
 async function setTab(next) {
+  if (next !== tab) {
+    sidebarQueries[tab] = $("search").value;
+    $("search").value = sidebarQueries[next] || "";
+  }
   tab = next;
   sidebarCache.saveNavigation(tab, filter);
   paintNavigation();
@@ -826,8 +839,9 @@ for (const btn of document.querySelectorAll("[data-h]"))
     loadThreads();
   };
 on("searchBtn", "click", () => {
-  $("searchBox").hidden = !$("searchBox").hidden;
-  if (!$("searchBox").hidden) $("search").focus();
+  externalSearchOpen = !externalSearchOpen;
+  paintSearch();
+  if (externalSearchOpen) $("search").focus();
   else {
     $("search").value = "";
     paintLists();
@@ -840,9 +854,14 @@ $("externalSort")?.addEventListener("click", e => {
   paintLists();
 });
 $("search").addEventListener("keydown", e => {
-  if (e.key === "Escape" && !$("searchBox").hidden) {
+  if (e.key !== "Escape" || e.isComposing) return;
+  e.preventDefault();
+  if (tab === "external") {
     $("searchBtn").click();
     $("searchBtn").focus();
+  } else {
+    $("search").value = "";
+    paintLists();
   }
 });
 function activateView(next) {

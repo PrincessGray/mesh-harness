@@ -12,7 +12,9 @@ export function bindHostRestartBanner({$, api, notify}) {
   function paint() {
     const notice = pending[0];
     banner.hidden = !notice;
-    const text = notice ? `${notice.harness_label} 新增了工作区「${notice.workspace_name}」，重启后即可在桌面端显示` : "";
+    const text = notice
+      ? [notice.harness_label, "「" + notice.workspace_name + "」", notice.reason || "重启后即可在桌面端显示"].join(" ")
+      : "";
     if (message.textContent !== text) {
       message.textContent = text;
       message.title = text;

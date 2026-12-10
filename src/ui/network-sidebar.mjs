@@ -299,6 +299,7 @@ export function mountNetworkSidebar({ onAction }) {
       const shown = state.tab === "messages";
       nav.hidden = !shown;
       add.hidden = !shown;
+      add.parentElement.hidden = !shown;
       byId("externalSort").hidden = shown;
       if (!shown) {
         if (!menu.hidden) showMenu(false);

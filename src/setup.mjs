@@ -113,6 +113,7 @@ const execAsync = promisify(execFile);
 const HOST_RESTART_SPECS = {
   codex: {
     winProcess: "Codex",
+    winPackage: "OpenAI.Codex",
     winLaunch: "codex://",
     macApp: "Codex",
   },
@@ -127,6 +128,25 @@ const HOST_RESTART_SPECS = {
     macApp: "DeepSeek Harness",
   },
 };
+
+// Windows Store builds can use ChatGPT.exe for Desktop, while codex.exe also
+// names the CLI and its app-servers. Match the installed app's image path.
+function codexDesktopLookup(packageName) {
+  return [
+    "$pkg = Get-AppxPackage -Name '" + packageName + "' -ErrorAction SilentlyContinue | Select-Object -First 1",
+    "if ($pkg) {",
+    "  $entry = (Get-AppxPackageManifest -Package $pkg).Package.Applications.Application | Where-Object { $_.Id -eq 'App' } | Select-Object -First 1",
+    "  if ($entry.Executable) {",
+    "    $image = [IO.Path]::GetFullPath((Join-Path $pkg.InstallLocation $entry.Executable))",
+    "    $proc = Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($image)) -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $image } | Select-Object -First 1",
+    "    if ($proc) { $image; return }",
+    "  }",
+    "}",
+    // Support unpackaged Codex Desktop without ever selecting a bare CLI.
+    "$app = Get-Process -Name 'Codex' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $_.Path) 'resources/app.asar') -PathType Leaf) } | Select-Object -First 1",
+    "if ($app) { $app.Path }",
+  ].join("\n");
+}
 
 // Installation schedules a restart so its calling host can finish. A dashboard
 // request waits for the same launch command to exit before clearing its notice.
@@ -159,16 +179,20 @@ export function defaultRestartHost(harness, { platform = process.platform, env =
     const powershell = path.join(env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const procName = spec.winProcess.replace(/'/g, "''");
     const flags = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"];
-    const lookup = `$p = Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { if ($p.Path) { $p.Path } else { 'RUNNING' } }`;
+    const lookup = spec.winPackage ? codexDesktopLookup(spec.winPackage) : `$p = Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { if ($p.Path) { $p.Path } else { 'RUNNING' } }`;
     return whenRunning(powershell, [...flags, lookup], runningPath => {
       if (!runningPath) return stopped;
       const target = spec.winLaunch || (runningPath !== "RUNNING" ? runningPath : spec.winFallbackExe?.(env));
       if (!target) return {harness, status:"skipped", reason:"launch_target_not_found"};
       const safeTarget = target.replace(/'/g, "''");
+      const image = runningPath.replace(/'/g, "''");
+      const processes = spec.winPackage
+        ? "Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension('" + image + "')) -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '" + image + "' }"
+        : "Get-Process -Name '" + procName + "' -ErrorAction SilentlyContinue";
       const script = [
         "$ErrorActionPreference = 'Stop'",
         "Start-Sleep -Seconds 2",
-        `Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | ForEach-Object { $targetPid = $_.Id; try { Stop-Process -InputObject $_ -Force -ErrorAction Stop } catch { if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) { throw } } }`,
+        `${processes} | ForEach-Object { $targetPid = $_.Id; try { Stop-Process -InputObject $_ -Force -ErrorAction Stop } catch { if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) { throw } } }`,
         "Start-Sleep -Seconds 1",
         `Start-Process -FilePath '${safeTarget}' -ErrorAction Stop`,
       ].join("; ");

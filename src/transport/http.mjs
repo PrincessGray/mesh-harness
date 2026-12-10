@@ -253,7 +253,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
               const messages = {unsupported:"当前平台尚未注册此宿主的重启方式。", not_running:"宿主当前未运行，请打开后再试。"};
               throw Object.assign(Error(messages[result?.status] || "宿主重启失败，请稍后重试。"), {status:result?.status === "unsupported" ? 501 : 503});
             }
-            bridge.dismissHostRestart(harness, current.created_at);
+            bridge.dismissHostRestart(harness, current.created_at, {restarted:true});
           }).finally(() => restarting.delete(harness));
           inflight = {version:current.created_at, job};
           restarting.set(harness, inflight);

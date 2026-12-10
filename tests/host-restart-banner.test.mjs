@@ -30,7 +30,7 @@ test("a restart is single-flight, shows progress, and an old poll cannot restore
     return new Promise(resolve => {finishPoll=resolve;});
   });
   await ui.refresh();
-  assert.equal(ui.hostRestartMessage.textContent,"测试宿主 新增了工作区「<项目>」，重启后即可在桌面端显示");
+  assert.equal(ui.hostRestartMessage.textContent,"测试宿主 「<项目>」 重启后即可在桌面端显示");
   const stalePoll=ui.refresh();
   const restarting=ui.restartHost.onclick();
   await ui.restartHost.onclick();

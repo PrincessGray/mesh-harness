@@ -70,7 +70,7 @@ try {
         const banner=page.locator("#hostRestartBanner"), restart=page.locator("#restartHost"), later=page.locator("#dismissHostRestart");
         await banner.waitFor();
         assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
-        assert.equal(await page.locator("#hostRestartMessage").innerText(), "Antigravity 新增了工作区「"+title+"」，重启后即可在桌面端显示");
+        assert.equal(await page.locator("#hostRestartMessage").innerText(), "Antigravity 「"+title+"」 桌面端尚未加载新工作区");
         await page.locator('[data-tab="messages"]').click();
         await page.locator('[data-tab="external"]').click();
         await page.locator("#externalList").getByText(thread.title,{exact:true}).click();

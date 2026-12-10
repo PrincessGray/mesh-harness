@@ -117,3 +117,28 @@ test("Windows restart reports success only after the hidden helper launches the 
   assert.equal(result.status,"restarted");
   assert.match(launch,/Start-Process -FilePath 'C:\\User''s Apps\\Antigravity\.exe' -ErrorAction Stop/);
 });
+
+
+test("Windows Codex restart addresses the desktop package executable alone and leaves the CLI alone", async () => {
+  const image = "C:\\Program Files\\WindowsApps\\OpenAI.Codex_fixture\\app\\ChatGPT.exe";
+  const scripts = [];
+  const result = await defaultRestartHost("codex",{platform:"win32",waitForExit:true,runAsync:async (_command,args,options) => {
+    assert.equal(options.windowsHide,true);
+    scripts.push(args.at(-1));
+    return {stdout:scripts.length === 1 ? image : ""};
+  }});
+  assert.equal(result.status,"restarted");
+  const [lookup,restart]=scripts;
+  assert.match(lookup,/Get-AppxPackage -Name 'OpenAI\.Codex'/);
+  assert.match(lookup,/\$_.Id -eq 'App'/);
+  assert.match(lookup,/\$_.Path -eq \$image/);
+  assert.match(lookup,/resources\/app\.asar/);
+  assert.ok(restart.includes("Where-Object { $_.Path -eq '" + image + "' } | ForEach-Object"));
+  assert.match(restart,/Start-Process -FilePath 'codex:\/\/'/);
+
+  let reads = 0;
+  assert.equal((await defaultRestartHost("codex",{platform:"win32",waitForExit:true,runAsync:async () => {
+    reads++; return {stdout:""};
+  }})).status,"not_running");
+  assert.equal(reads,1);
+});

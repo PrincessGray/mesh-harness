@@ -47,12 +47,10 @@ test("only a newly registered, unloaded workspace in a restart-required adapter 
   const writer = make(), reader = make();
   const create = (harness, extra={}) => writer.createThread({harness,message:"继续工作",...extra});
 
-  for (const host of ["codex","live"]) {
-    const receipt = await create(host);
-    assert.equal(receipt.cwd,fallback);
-    assert.ok(!("restart_recommended" in receipt));
-    assert.ok(!("workspace_registration" in receipt));
-  }
+  const immediate = await create("live");
+  assert.equal(immediate.cwd,fallback);
+  assert.ok(!("restart_recommended" in immediate));
+  assert.ok(!("workspace_registration" in immediate));
   for (signal of [null,{created:false,loaded:false},{created:true,loaded:true}]) {
     assert.ok(!("restart_recommended" in await create("studio")));
     assert.deepEqual(reader.listHostRestarts(),[]);

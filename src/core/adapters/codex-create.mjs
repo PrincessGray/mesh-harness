@@ -178,7 +178,14 @@ export async function createCodexThread({ cwd, message, title, open_desktop = tr
         desktop.error = error.message;
       }
     }
-    return { harness: "codex", status: "created", thread_id: threadId, title: name, cwd, native_turn_id: turn.id, desktop, ...tracking };
+    const receipt = { harness: "codex", status: "created", thread_id: threadId, title: name, cwd, native_turn_id: turn.id, desktop, ...tracking };
+    if (workspace?.status !== "registered") {
+      receipt.workspace_registration = {
+        created: true, loaded: false, workspace_name: path.basename(cwd) || cwd, cwd,
+        reason: "新工作区会话已就绪，重启 Codex 桌面端后即可在侧栏显示",
+      };
+    }
+    return receipt;
   } catch (error) {
     if (threadId) throw Error("Codex 已分配会话 " + threadId + "，请先按 ID 核对再重试。" + error.message);
     throw error;

@@ -36,7 +36,9 @@ export function createHostRestarts(options) {
       VALUES (?, ?, ?, ?, ?, ?, 1)
       ON CONFLICT(harness) DO UPDATE SET harness_label=excluded.harness_label,
         workspace_name=excluded.workspace_name, cwd=excluded.cwd, reason=excluded.reason,
-        created_ms=max(host_restarts.created_ms+1, excluded.created_ms), pending=1`)
+        created_ms=max(host_restarts.created_ms+1, excluded.created_ms), pending=1
+      WHERE host_restarts.pending = 2 OR host_restarts.cwd <> excluded.cwd
+        OR host_restarts.workspace_name <> excluded.workspace_name OR host_restarts.reason <> excluded.reason`)
       .run(harness,harness_label,workspace_name,cwd,reason,Date.now());
   }
 
@@ -46,13 +48,16 @@ export function createHostRestarts(options) {
     return rows.map(({created_ms,...entry}) => ({...entry, created_at:new Date(created_ms).toISOString()}));
   }
 
-  function dismiss(harness, expectedCreatedAt) {
+  function dismiss(harness, expectedCreatedAt, {restarted = false} = {}) {
     const db = open();
+    // 0 mutes a repeated recommendation for this workspace; 2 allows it again
+    // after a confirmed restart. Both retain the revision for stale-action checks.
+    const state = restarted ? 2 : 0;
     if (db && expectedCreatedAt == null) {
-      db.prepare("UPDATE host_restarts SET pending=0 WHERE harness=?").run(harness);
+      db.prepare("UPDATE host_restarts SET pending=? WHERE harness=?").run(state,harness);
     } else if (db && Number.isFinite(Date.parse(expectedCreatedAt))) {
-      db.prepare("UPDATE host_restarts SET pending=0 WHERE harness=? AND created_ms=?")
-        .run(harness,Date.parse(expectedCreatedAt));
+      db.prepare("UPDATE host_restarts SET pending=? WHERE harness=? AND created_ms=?")
+        .run(state,harness,Date.parse(expectedCreatedAt));
     }
     return list();
   }

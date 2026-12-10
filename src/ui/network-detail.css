@@ -2,8 +2,8 @@
 .net-float[hidden] { display:none }
 .net-float {
   position:relative; z-index:2; flex:none; margin:9px clamp(12px,3vw,26px) 4px;
-  border:1px solid var(--border); border-radius:12px; background:var(--panel);
-  box-shadow:0 3px 12px rgba(0,0,0,.07); color:var(--ink)
+  border:1px solid var(--border); border-radius:10px; background:var(--elevated);
+  box-shadow:0 3px 9px rgba(0,0,0,.06); color:var(--ink)
 }
 .net-float summary {
   list-style:none; display:flex; align-items:center; gap:9px; padding:9px 12px;
@@ -36,8 +36,10 @@
 .net-section-heading h2 { margin:0 }
 .net-person-summary { justify-content:flex-start; margin:-5px 0 26px }
 .net-person-summary .avatar-circle { width:42px; height:42px; font-size:19px }
-#peerConnections,#networkInvitations { border-block:1px solid var(--border) }
-#peerConnections .net-connection,#networkInvitations .net-connection { padding:12px 0 }
+#peerConnections,#networkInvitations {
+  border:1px solid var(--border); border-radius:10px; background:var(--panel);
+}
+#peerConnections .net-connection,#networkInvitations .net-connection { padding:12px 14px }
 .net-backline { flex:none; padding:5px 12px 0; background:var(--panel) }
 .net-backline .btn { border:0; color:var(--muted); background:transparent; white-space:normal; text-align:left }
 .net-more { letter-spacing:1px; font-size:20px; font-weight:700 }
@@ -55,6 +57,6 @@
 .net-float > .net-connection .net-connection-copy { display:flex; align-items:center; flex-wrap:wrap; column-gap:7px }
 
 @media(max-width:480px) {
-  #peerConnections .net-connection,#networkInvitations .net-connection { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:13px 0 }
+  #peerConnections .net-connection,#networkInvitations .net-connection { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:13px 12px }
   #peerConnections .net-actions,#networkInvitations .net-actions { justify-content:flex-start; flex-wrap:wrap; gap:5px }
 }

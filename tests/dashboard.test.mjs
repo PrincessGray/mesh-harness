@@ -135,4 +135,38 @@ test("external rows drag and select the filtered local session, including identi
   ctx.view=null;
   list.onclick(event);
   assert.deepEqual(opened,[rows[1]]);
+  search.value="";
+  ctx.view={kind:"thread",id:"doubao/same"};
+  vm.runInContext('rowList("externalList",rows,"thread",t=>({id:t.harness+"/"+t.thread_id,image:"",title:t.title,sub:t.harness}),"");',ctx);
+  assert.equal((list.innerHTML.match(/aria-current="true"/g) || []).length,1);
+  assert.match(list.innerHTML,/class="row-item selected" aria-current="true" draggable="true" data-index="1"/);
+});
+
+test("network search stays visible while Harness keeps its own collapsible filter", async () => {
+  const source = await readFile(new URL("../src/ui/app.mjs", import.meta.url), "utf8");
+  const fields = new Map();
+  function $(id) {
+    if (!fields.has(id)) fields.set(id,{value:"",setAttribute(k,v){this[k]=v;}});
+    return fields.get(id);
+  }
+  const ctx = vm.createContext({$,externalSearchOpen:false,tab:"external",sidebarQueries:{},filter:"all",
+    sidebarCache:{saveNavigation(){}},paintNavigation:()=>vm.runInContext("paintSearch()",ctx),
+    paintNetwork(){},loadThreads(){},loadRooms(){},loadChannels(){},loadGuests(){}});
+  for (const name of ["paintSearch","setTab"]) {
+    vm.runInContext(source.match(new RegExp("^(?:async )?function "+name+"\\([^]*?^}","m"))[0],ctx);
+  }
+  vm.runInContext("paintSearch()",ctx);
+  assert.equal($("searchBox").hidden,true);
+  ctx.externalSearchOpen=true;
+  $("search").value="release";
+  await vm.runInContext('setTab("messages")',ctx);
+  assert.equal($("searchBox").hidden,false);
+  assert.equal($("searchBtn").hidden,true);
+  assert.equal($("search").value,"");
+  $("search").value="contact";
+  await vm.runInContext('setTab("external")',ctx);
+  assert.equal($("searchBtn").hidden,false);
+  assert.equal($("search").value,"release");
+  await vm.runInContext('setTab("messages")',ctx);
+  assert.equal($("search").value,"contact");
 });

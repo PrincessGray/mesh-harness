@@ -51,7 +51,7 @@ export function createAgentHub(options = {}) {
 
   const adapters = {
     codex: {
-      name: "codex", harnessLabel: "Codex", workspaceReload: "immediate",
+      name: "codex", harnessLabel: "Codex", workspaceReload: "restart_required",
       isAvailable: () => true,
       listThreads: async (args) => {
         const res = await codex.listThreads(args);
