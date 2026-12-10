@@ -67,14 +67,13 @@ export async function createDesktopConversation(input, {
     const project = existing ?? ensureAntigravityProject(useRoute
       ? {projectsDir, cwd: routeDirectory, name: "AgentMesh Route"}
       : {projectsDir, cwd});
-    // A successful RPC can use the new project before the desktop sidebar lists it.
-    if (project.created === true) onWorkspaceRegistration?.({
-      created: true, loaded: false, workspace_name: project.name, cwd: project.folders[0],
-      reason: "新工作区配置已保存，重启桌面端后显示在项目列表",
-    });
     if (ambiguous || (!existing && !cliCwd)) cliCwd = project.folders[0] ?? (useRoute ? routeDirectory : cwd);
     let result = await createViaRpc(url, token, project.id, input, request);
     if (project.created === true && result.projectRejected) {
+      onWorkspaceRegistration?.({
+        created: true, loaded: false, workspace_name: project.name, cwd: project.folders[0],
+        reason: "新工作区配置已保存，重启桌面端后显示在项目列表",
+      });
       // Setup or the desktop may have registered the Route project since the first lookup.
       const route = defaultRouteProject(await readAntigravityProjects(projectsDir));
       if (route && route.id !== project.id) result = await createViaRpc(url, token, route.id, input, request);

@@ -63,7 +63,7 @@ test("an ambiguous workspace without a Route registers only the configured Route
   const routeDirectory = path.join(root,"default-route");
   const initialFiles = await fs.readdir(projectsDir);
   const initialRecords = await Promise.all(initialFiles.map(f=>fs.readFile(path.join(projectsDir,f),"utf8")));
-  const registrations = [], attempts = [];
+  const attempts = [];
   const options = {
     env:{...env,AGENT_MESH_DEFAULT_WORKSPACE:routeDirectory}, projectsDir,
     request:async (_url,init)=>{
@@ -74,15 +74,12 @@ test("an ambiguous workspace without a Route registers only the configured Route
       attempts.push(projectId);
       return Response.json({conversation:{id:created}});
     },
-    onWorkspaceRegistration:event=>registrations.push(event),
+    onWorkspaceRegistration:()=>assert.fail("a hot-loaded Route needs no restart"),
     runCli:()=>assert.fail("Route RPC should succeed"),
   };
   for (let i=0;i<2;i++) {
     assert.equal(await createDesktopConversation({cwd:nested,project_id:"outer",prompt:"first"},options),created);
   }
-  assert.equal(registrations.length,1);
-  assert.equal(registrations[0].cwd,routeDirectory);
-  assert.equal(registrations[0].workspace_name,"AgentMesh Route");
   assert.equal(attempts.length,2);
   assert.equal(attempts[0],attempts[1]);
   const finalFiles = (await fs.readdir(projectsDir)).sort();
@@ -112,21 +109,20 @@ test("fresh workspaces are registered before RPC and reused, including the confi
     ["no-cwd",undefined,"AgentMesh Route"],
     ["resolved-route",routeCwd,"AgentMesh Route"],
   ]) {
-    const projectsDir=path.join(root,title), ids=[], registrations=[];
+    const projectsDir=path.join(root,title), ids=[];
     const request=async (_url,init)=>{
       const body=JSON.parse(init.body);
       const record=JSON.parse(await fs.readFile(path.join(projectsDir,body.projectId+".json"),"utf8"));
       assert.equal(record.name,name);
       assert.equal(record.projectResources.resources.length,1);
       assert.equal(path.relative(cwd ?? routeCwd,fileURLToPath(record.projectResources.resources[0].folderUri)),"");
-      assert.equal(registrations.length,1,"register a new project before RPC, only once across both calls");
       assert.deepEqual(record.permissionGrants,{v2Migrated:true});
       assert.deepEqual(body.prompt,[{text:"first"}]);
       ids.push(record.id);
       return Response.json({conversation:{id:created}});
     };
     const options={projectsDir,env:{...env,AGENT_MESH_DEFAULT_WORKSPACE:routeCwd},request,
-      onWorkspaceRegistration:event=>registrations.push(event),
+      onWorkspaceRegistration:()=>assert.fail("a successful project RPC needs no restart"),
       runCli:()=>assert.fail("project RPC should succeed")};
     for(let i=0;i<2;i++) assert.equal(await createDesktopConversation({cwd,prompt:"first"},options),created);
     assert.equal(ids.length,2);
@@ -149,6 +145,7 @@ test("a cold project tries a distinct Route once on 400/404, then uses the offic
       const {projectId}=JSON.parse(init.body);
       calls.push(projectId);
       if(calls.length===1) {
+        assert.equal(registrations.length,0,"wait for the native host to reject the project");
         assert.notEqual(projectId,"loaded-route");
         const project=JSON.parse(await fs.readFile(path.join(projectsDir,projectId+".json"),"utf8"));
         assert.equal(path.relative(cwd,fileURLToPath(project.projectResources.resources[0].folderUri)),"");
@@ -156,6 +153,7 @@ test("a cold project tries a distinct Route once on 400/404, then uses the offic
         if (!preinstalled) await fs.writeFile(routeFile,routeRecord);
         return new Response(null,{status:code});
       }
+      assert.equal(registrations.length,1,"report the cold project before trying the Route");
       assert.equal(projectId,"loaded-route");
       return routeWorks?Response.json({conversation:{id:created}}):new Response(null,{status:404});
     };
@@ -204,6 +202,7 @@ test("an installed Route is not retried for a new project after a server error o
     await assert.rejects(createDesktopConversation({cwd,prompt:"first"},{
       env,projectsDir,
       request:async (_url,init)=>{ calls.push(JSON.parse(init.body).projectId); return response; },
+      onWorkspaceRegistration:()=>assert.fail("a server error or an uncertain receipt is not a cold-project rejection"),
       runCli:()=>assert.fail("do not replay the prompt"),
     }),expected);
     assert.equal(calls.length,1);

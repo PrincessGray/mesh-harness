@@ -110,7 +110,15 @@ test("the desktop publishes while fallback is running; its late receipt cannot r
   assert.deepEqual(hub.listHostRestarts(),[]);
 });
 
-test("with AgentMesh Route already installed, a fresh workspace gets its own project and one restart notice via MCP and HTTP", async t => {
+for (const [status, scenario] of [
+  [200, "hot-loaded workspace needs no restart"],
+  [400, "cold workspace falls back to Route and suggests restarting once"],
+  [404, "cold workspace falls back through Route to CLI and suggests restarting once"],
+]) {
+  test("with Route installed, " + scenario + " via MCP and HTTP", t => checkRegistration(t, status));
+}
+
+async function checkRegistration(t, initialStatus) {
   const root = await mkdtemp(path.join(os.tmpdir(), "mesh-project-accepted-"));
   const projectsDir = path.join(root, "projects"), cwd = path.join(root, "workspace");
   await mkdir(cwd);
@@ -124,8 +132,9 @@ test("with AgentMesh Route already installed, a fresh workspace gets its own pro
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     calls.push({url:req.url, body:JSON.parse(Buffer.concat(chunks))});
-    res.writeHead(200, {"Content-Type":"application/json"});
-    res.end(JSON.stringify({conversation:{id:randomUUID()}}));
+    const status = calls.length === 1 || (calls.length === 2 && initialStatus === 404) ? initialStatus : 200;
+    res.writeHead(status, {"Content-Type":"application/json"});
+    res.end(status === 200 ? JSON.stringify({conversation:{id:randomUUID()}}) : "{}");
   });
   const token = "local-test";
   const mesh = createBridgeHttpServer({bridge:hub, token, dataDir:root});
@@ -155,7 +164,7 @@ test("with AgentMesh Route already installed, a fresh workspace gets its own pro
   };
   let cliCalls = 0;
   const creation = (input, hooks) => createDesktopConversation(input, {...hooks, env, projectsDir,
-    runCli:() => { cliCalls++; throw Error("unexpected CLI fallback"); }});
+    runCli:() => { cliCalls++; return {stdout:randomUUID()}; }});
   const create = async message => {
     const {result} = await api("/mcp", {jsonrpc:"2.0", id:1, method:"tools/call", params:{
       name:"create_thread", arguments:{harness:"antigravity", cwd, message}}});
@@ -174,20 +183,25 @@ test("with AgentMesh Route already installed, a fresh workspace gets its own pro
     const notice = {harness:"antigravity", workspace_name:path.basename(cwd),
       reason:"新工作区配置已保存，重启桌面端后显示在项目列表"};
     const first = await create("first");
-    assert.deepEqual(first.restart_recommended, notice);
     const {pending} = await api("/api/host-restarts");
-    assert.equal(pending.length, 1);
-    assert.deepEqual(pending[0], {...notice, harness_label:"Antigravity", cwd, created_at:pending[0].created_at});
-    const dismissed = await api("/api/host-restarts/antigravity/dismiss", {created_at:pending[0].created_at});
-    assert.deepEqual(dismissed, {applied:true, ok:true, pending:[]});
+    if (initialStatus === 200) {
+      assert.ok(!("restart_recommended" in first));
+      assert.deepEqual(pending, []);
+    } else {
+      assert.deepEqual(first.restart_recommended, notice);
+      assert.equal(pending.length, 1);
+      assert.deepEqual(pending[0], {...notice, harness_label:"Antigravity", cwd, created_at:pending[0].created_at});
+      const dismissed = await api("/api/host-restarts/antigravity/dismiss", {created_at:pending[0].created_at});
+      assert.deepEqual(dismissed, {applied:true, ok:true, pending:[]});
+    }
     assert.ok(!("restart_recommended" in await create("second")));
     assert.deepEqual((await api("/api/host-restarts")).pending, []);
-    assert.equal(calls.length, 2);
     const projectId = calls[0].body.projectId;
+    const expectedIds = initialStatus === 200 ? [projectId, projectId] : [projectId, route.id, projectId];
+    assert.deepEqual(calls.map(call => call.body.projectId), expectedIds);
     for (const [index, {url, body}] of calls.entries()) {
       assert.equal(url, "/product.v1.ConversationService/CreateConversation");
-      assert.equal(body.projectId, projectId);
-      assert.deepEqual(body.prompt, [{text:["first", "second"][index]}]);
+      assert.deepEqual(body.prompt, [{text:index === calls.length - 1 ? "second" : "first"}]);
     }
     assert.notEqual(projectId, route.id);
     assert.deepEqual((await readdir(projectsDir)).sort(), [projectId + ".json", route.id + ".json"].sort());
@@ -196,9 +210,9 @@ test("with AgentMesh Route already installed, a fresh workspace gets its own pro
     assert.equal(project.id, projectId);
     assert.equal(project.name, notice.workspace_name);
     assert.equal(path.relative(cwd, fileURLToPath(project.projectResources.resources[0].folderUri)), "");
-    assert.equal(cliCalls, 0);
+    assert.equal(cliCalls, initialStatus === 404 ? 1 : 0);
   } finally {
     running = false;
     await sidecar;
   }
-});
+}
