@@ -2,7 +2,7 @@
 // node tests/network.browser.mjs <screenshot-directory>
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { createBridgeHttpServer } from "../src/transport/http.mjs";
@@ -15,6 +15,7 @@ catch { playwright = createRequire(new URL("../../codex-host/package.json", impo
 const hub = "https://example.test";
 const stamp = minutes => new Date(Date.now() - minutes * 60000).toISOString();
 const thread = {harness:"codex", thread_id:"qa-local", title:"发布前检查", updated_at:stamp(12)};
+const alternate = {harness:"deepseek",thread_id:"qa-review",title:"发行复核"};
 const remote = {harness:"antigravity", thread_id:"qa-remote", title:"界面走查"};
 const channel = (id, peer, status, note, minutes, initiator = "alice", kind = "session") => ({
   channel_id:"ch_" + id, channel_kind:kind, status, note, channel_mode:"chat",
@@ -50,20 +51,29 @@ function fixture(configured = true) {
     {seq:1,sender_type:"human",sender_user_id:"alice",sender_name:"alice",content:"请核对今天的发布记录。",created_at:stamp(42)},
     {seq:2,sender_type:"agent",owner_user_id:"bob",sender_name:"审阅助手",harness:"codex",content:"发布记录和更新说明已经对齐。",created_at:stamp(40)}
   ];
+  rooms[0].members = [{member_id:"reviewer",harness:"codex",thread_id:"qa-local",handle:"审阅助手",display_name:"审阅助手",status:"active",owner_user_id:"alice"}];
   rooms[0].last_seq=groupMessages.length;
+  const bindings = new Map();
   const histories = {
-    ch_bobchat:[human(1,"alice","今天一起把上线清单过一遍吧。",7), human(2,"bob","我已经整理好了，发你看一下。",4)],
+    ch_bobchat:[human(1,"alice","今天一起把上线清单过一遍吧。",7),
+      {...human(2,"alice","发布清单已经更新。",6),sender_type:"agent"},
+      human(3,"bob","我已经整理好了，发你看一下。",4)],
     ch_kevinchat:[
       human(1,"alice","我在 [发布清单](https://example.test/release) 更新了 `setup` 的步骤。",59),
       human(2,"kevin","安装包已经准备好了。\n\n请打开 [安装说明](https://example.test/setup)，核对 `install` 命令。",50)
     ],
+    ch_public:[{...human(1,"alice","待验证连接测试。",60),sender_type:"agent"}],
     ch_single:[
       human(1,"alice","@所有人 请看一下新的安装步骤。",55),
       {...human(2,"kevin","本机安装验收已通过。",51),sender_type:"agent"}
     ],
-    ch_draft:[human(1,"bob","先对一下交付范围。",55)],
+    ch_draft:[
+      {...human(1,"bob","先对一下交付范围。",55),reply:"已核实这一版的交付项。",state:"agent_done",updated_at:stamp(54)},
+      {...human(2,"alice","我把回归结果整理在发布清单里了。",51),sender_type:"agent",attachments:[{name:"检查清单.md",size:11,content_base64:Buffer.from("release-ok\n").toString("base64")}]},
+      human(3,"alice","收到，我会按[发布清单](https://example.test/release)复核 `setup`。",49)
+    ],
   };
-  return async route => {
+  const handle = async route => {
     const url = new URL(route.request().url());
     const parts = url.pathname.split("/").filter(Boolean);
     const send = data => route.fulfill({json:data});
@@ -79,7 +89,7 @@ function fixture(configured = true) {
       return send({pending:[],applied:true});
     }
     if (url.pathname === "/api/channels/events") return route.fulfill({status:204,body:""});
-    if (url.pathname === "/api/threads") return send({threads:[thread],next_offset:null});
+    if (url.pathname === "/api/threads") return send({threads:[thread,alternate],next_offset:null});
     if (url.pathname === "/api/turns") return send({turns:[]});
     if (parts[1] === "threads" && parts[3] === "messages") return send({messages:[
       {role:"user",text:"发布说明里还缺哪一步？",timestamp:stamp(20),message_number:1},
@@ -91,7 +101,21 @@ function fixture(configured = true) {
     if (parts[1] === "groups") return send(parts[3] === "messages" ?
       {messages:groupMessages.filter(m=>m.seq>Number(url.searchParams.get("after") || 0))} : rooms.find(r => r.room_id === parts[2]));
     if (url.pathname === "/api/channels") return send({channels});
-    if (parts[1] === "channels" && parts[3] === "threads") return send({my_threads:[thread],threads:[remote]});
+    if (parts[1] === "channels" && parts[3] === "threads") {
+      if (route.request().method() === "PUT") {
+        bindings.set(parts[2], route.request().postDataJSON().threads);
+        return send(channels.find(c => c.channel_id===parts[2]));
+      }
+      return send({my_threads:bindings.get(parts[2]) || [thread],threads:[remote]});
+    }
+    if (url.pathname === "/api/send") {
+      const {thread:id,message,attachments} = route.request().postDataJSON();
+      const rows = histories[id];
+      if (!rows) throw Error("Unknown channel for send");
+      const posted = {...human(rows.length+1,"alice",message,0),attachments};
+      rows.push(posted);
+      return send(posted);
+    }
     if (parts[1] === "channels" && parts[3] === "messages") return send({messages:(histories[parts[2]] || []).filter(m => m.seq > Number(url.searchParams.get("since") || 0))});
     if (parts[1] === "channels" && ["accept","revoke","reactivate"].includes(parts[3])) {
       const item = channels.find(c => c.channel_id === parts[2]);
@@ -101,6 +125,10 @@ function fixture(configured = true) {
     }
     throw Error("Unhandled fixture API " + url.pathname);
   };
+  return {handle, append(id, fields) {
+    const rows = histories[id];
+    rows.push({...human(rows.length+1, "bob", "", 0), ...fields});
+  }};
 }
 
 const service = createBridgeHttpServer({bridge:{},token:"isolated-fixture"});
@@ -115,7 +143,7 @@ const minima = new Map();
 // Resolve modern CSS colors with Chrome itself, composite translucent layers, then calculate WCAG contrast.
 async function checkText(locator, label) {
   await locator.waitFor({state:"visible"});
-  const ratio = await locator.evaluate(async el => {
+  const {ratio, theme} = await locator.evaluate(async el => {
     const row = el.closest(".net-row,.row-item") || el;
     await Promise.all(row.getAnimations({subtree:true}).filter(a=>a.constructor.name==="CSSTransition").map(a=>a.finished.catch(()=>{})));
     const canvas = document.createElement("canvas");
@@ -135,9 +163,10 @@ async function checkText(locator, label) {
     const luminance = c => c.map(x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4)
       .reduce((sum,x,i)=>sum+x*[0.2126,0.7152,0.0722][i],0);
     const [lo,hi]=[luminance(bg),luminance(fg)].sort((a,b)=>a-b);
-    return (hi+0.05)/(lo+0.05);
+    return {ratio:(hi+0.05)/(lo+0.05), theme:document.documentElement.dataset.theme};
   });
-  minima.set(label,Math.min(minima.get(label) ?? Infinity,ratio));
+  const key = theme + " " + label;
+  minima.set(key,Math.min(minima.get(key) ?? Infinity,ratio));
   assert.ok(ratio>=4.5,label+" contrast "+ratio.toFixed(2)+":1");
 }
 
@@ -167,7 +196,7 @@ async function inspect(theme, width, configured = true) {
   page.on("pageerror", e => problems.push(e.message));
   page.on("console", m => {if (m.type() === "error") problems.push(m.text());});
   page.on("response", r => {if (r.status() >= 400) problems.push(r.status() + " " + r.url());});
-  const handle = fixture(configured);
+  const {handle,append} = fixture(configured);
   await context.route("**/*", async route => {
     const u = new URL(route.request().url());
     if (u.origin !== base) {problems.push("Unexpected external request " + u.origin);return route.abort();}
@@ -183,7 +212,7 @@ async function inspect(theme, width, configured = true) {
   const listAction = (a,id) => page.locator("#networkList").locator(action(a,id));
   const capture = async key => {
     await page.evaluate(() => document.fonts.ready);
-    const overflow = await page.evaluate(() => [document.documentElement,...document.querySelectorAll(".sidebar,.sidebar-body,#workspace,.chat-head,#sessionFloat,#peerConnections,#networkNav,#sendForm,#networkMenu")]
+    const overflow = await page.evaluate(() => [document.documentElement,...document.querySelectorAll(".sidebar,.sidebar-body,#workspace,.chat-head,#sessionFloat,#peerConnections,#networkNav,#sendForm,#networkMenu,#connectionSidebar,#connectionLog,#connectionMentions,#connectionSidebar form,.setup-page,.setup-body")]
       .filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
       .map(el => [el.id || el.className || el.tagName,el.scrollWidth,el.clientWidth]));
     assert.deepEqual(overflow,[],theme+" "+width+" "+key+" overflow");
@@ -191,6 +220,34 @@ async function inspect(theme, width, configured = true) {
     await page.screenshot({path:path.join(output,file),animations:"disabled"});
     screenshots++;
   };
+  const workspace=page.locator("#workspace"), panel=page.locator("#connectionSidebar");
+  const mainLog=page.locator("#log"), sideLog=page.locator("#connectionLog");
+  const mainInput=page.locator("#message"), sideInput=page.locator("#connectionMessage");
+  async function expectFiltered(host, log, humanText, agentTexts) {
+    const button=host.locator("[data-agent-filter]");
+    assert.equal(await button.getAttribute("aria-pressed"),"false");
+    for(const content of agentTexts) await log.getByText(content,{exact:true}).waitFor();
+    await button.click();
+    assert.equal(await button.getAttribute("aria-pressed"),"true");
+    const activeColor=await button.evaluate(el=>{
+      const probe=document.createElement("span");
+      probe.style.color="var(--selection)";
+      el.appendChild(probe);
+      const colorMatches=getComputedStyle(probe).color===getComputedStyle(el).backgroundColor;
+      probe.remove();
+      return colorMatches;
+    });
+    assert.ok(activeColor,"pressed filter must keep the Mesh selection color while hovered");
+    await log.getByText(humanText,{exact:true}).waitFor();
+    for(const content of agentTexts) assert.equal(await log.getByText(content,{exact:true}).count(),0,content+" should be hidden");
+    return button;
+  }
+  async function checkCentered() {
+    const box=await workspace.locator(".setup-body").boundingBox(), main=await workspace.boundingBox();
+    assert.ok(box && main);
+    assert.ok(box.width<=730,"setup width "+box.width);
+    assert.ok(Math.abs((box.x+box.width/2)-(main.x+main.width/2))<12,"setup page is off center");
+  }
   async function backToSidebar() {
     if (await page.locator("#networkNav").isVisible()) return;
     const back = page.getByRole("button",{name:/返回列表|侧栏/}).filter({visible:true}).first();
@@ -235,6 +292,15 @@ async function inspect(theme, width, configured = true) {
     assert.match(await listAction("chat","zoe").textContent(),/等待对方接受/);
     assert.match(await listAction("chat","luna").textContent(),/已结束/);
     await capture("messages");
+    await listAction("channel","ch_public").click();
+    await panel.locator("#connectionTitle").getByText("下次读书会",{exact:true}).waitFor();
+    await sideLog.getByText("待验证连接测试。",{exact:true}).waitFor();
+    await panel.locator("[data-agent-filter]").click();
+    await sideLog.getByText(/已隐藏 1 条 Agent 发言/).waitFor();
+    if (width===360) await page.keyboard.press("Escape");
+    else await panel.locator("#connectionClose").click();
+    await panel.waitFor({state:"hidden"});
+    await backToSidebar();
     const search = page.locator("#search");
     await search.fill("kevin");
     await listAction("chat","bob").waitFor({state:"hidden"});
@@ -245,6 +311,9 @@ async function inspect(theme, width, configured = true) {
     await checkText(page.locator("#log .msg-user-bubble p").first(),"group outgoing");
     await checkText(page.locator("#log .msg-agent-body p").first(),"group incoming");
     await capture("group");
+    const groupFilter=await expectFiltered(workspace,mainLog,"请核对今天的发布记录。",["发布记录和更新说明已经对齐。"]);
+    await capture("group-human-only");
+    await groupFilter.click();
     await backToSidebar();
     await page.locator("#networkAdd").focus();
     await page.keyboard.press("ArrowDown");
@@ -268,12 +337,13 @@ async function inspect(theme, width, configured = true) {
     if(width===1280)await checkRow(listAction("chat","kevin"));
     await capture("single");
     await page.locator("#sessionFloat").getByRole("button",{name:"进入查看",exact:true}).click();
-    await page.locator("#returnPeer").waitFor();
-    await page.locator("#mentions").getByRole("button",{name:"@所有人",exact:true}).waitFor();
-    await checkText(page.locator("#log .msg-user-bubble p").first(),"session outgoing");
-    await checkText(page.locator("#log .msg-agent-body p").first(),"session incoming");
+    await panel.waitFor();
+    await page.locator("#connectionMentions").getByRole("button",{name:"@所有人",exact:true}).waitFor();
+    await checkText(sideLog.locator(".msg-user-bubble p").first(),"session outgoing");
+    await checkText(sideLog.locator(".msg-agent-body p").first(),"session incoming");
     await capture("session");
-    await page.locator("#returnPeer").click();
+    await page.locator("#connectionClose").click();
+    await panel.waitFor({state:"hidden"});
     await backToSidebar();
     for (const [id,tone] of [["river","incoming"],["zoe","outgoing"],["luna","neutral"],["kevin","active"]]) {
       await listAction("chat",id).click();
@@ -292,10 +362,113 @@ async function inspect(theme, width, configured = true) {
     await floating.locator('[data-action="accept"]').waitFor();
     await page.locator("#log").getByText("我已经整理好了，发你看一下。",{exact:true}).waitFor();
     await capture("multiple");
+    const mainFilter=await expectFiltered(workspace,mainLog,"我已经整理好了，发你看一下。",["发布清单已经更新。"]);
+    await mainFilter.click();
+    await mainInput.fill("这条草稿留在直连框");
+    await floating.locator('[data-channel="ch_draft"] [data-action="open"]').click();
+    await panel.waitFor();
+    const hiddenSources=["已核实这一版的交付项。","我把回归结果整理在发布清单里了。"];
+    await sideLog.getByText(hiddenSources[1],{exact:true}).waitFor();
+    assert.equal(await mainInput.inputValue(),"这条草稿留在直连框");
+    const mainBox=await workspace.boundingBox(),sideBox=await panel.boundingBox();
+    if(width>=1080){
+      const left=await page.locator(".sidebar").boundingBox();
+      assert.ok(left.x+left.width <= mainBox.x+1 && mainBox.x+mainBox.width<=sideBox.x+1);
+      assert.ok(sideBox.width>=379 && sideBox.width<=421,"right sidebar should be 380–420px");
+    } else {
+      assert.ok(mainBox.width>=width-1 && sideBox.x<mainBox.x+mainBox.width);
+    }
+    const outgoing = sideLog.locator(".msg-user-bubble");
+    await checkText(outgoing.locator("a").first(), "session outgoing link");
+    await checkText(outgoing.locator("code").first(), "session outgoing inline code");
+    await checkText(outgoing.locator(".file-chip > span").first(), "outgoing attachment filename");
+    await checkText(outgoing.locator(".file-chip small").first(), "outgoing attachment size");
+    if (width >= 1080) {
+      const sendButton = workspace.locator(".composer-send");
+      assert.ok(await sendButton.isEnabled(), "draft enables the send button");
+      await checkText(sendButton, "active send icon");
+    }
+    await capture("connection-mixed");
+    const download=page.waitForEvent("download");
+    await sideLog.locator("[data-file-index]").filter({hasText:"检查清单.md"}).click();
+    const file=await download;
+    assert.equal(file.suggestedFilename(),"检查清单.md");
+    assert.equal(await readFile(await file.path(),"utf8"),"release-ok\n");
+    const sideFilter=await expectFiltered(panel,sideLog,"先对一下交付范围。",hiddenSources);
+    await capture("connection-human-only");
+    const hiddenText="自动复核已结束。";
+    append("ch_draft",{sender_type:"agent",body:hiddenText});
+    append("ch_draft",{body:"我已经收到了新的结果。"});
+    await sideLog.getByText("我已经收到了新的结果。",{exact:true}).waitFor({timeout:12000});
+    assert.equal(await sideLog.getByText(hiddenText,{exact:true}).count(),0);
+    assert.match(await sideFilter.innerText(),/3/);
+    await sideFilter.click();
+    await sideLog.getByText(hiddenText,{exact:true}).waitFor();
+    await panel.getByRole("button",{name:"@所有人",exact:true}).click();
+    assert.match(await sideInput.inputValue(),/@所有人/);
+    await panel.locator("input[type=file]").setInputFiles({name:"复核.txt",mimeType:"text/plain",buffer:Buffer.from("checked")});
+    await panel.locator(".file-tray").getByText("复核.txt").waitFor();
+    await sideInput.fill("右侧只发送到会话连接");
+    const posted=page.waitForRequest(req=>req.method()==="POST" && new URL(req.url()).pathname==="/api/send");
+    await sideInput.press("Enter");
+    const payload=(await posted).postDataJSON();
+    assert.equal(payload.thread,"ch_draft");
+    assert.equal(payload.attachments[0].name,"复核.txt");
+    await sideLog.getByText("右侧只发送到会话连接",{exact:true}).waitFor();
+    assert.equal(await mainInput.inputValue(),"这条草稿留在直连框");
+    assert.equal(await mainLog.getByText("右侧只发送到会话连接",{exact:true}).count(),0);
+    if(width===1280){
+      const directSend=page.waitForRequest(req=>req.method()==="POST" && new URL(req.url()).pathname==="/api/send");
+      await mainInput.press("Enter");
+      assert.equal((await directSend).postDataJSON().thread,"ch_bobchat");
+      await mainLog.getByText("这条草稿留在直连框",{exact:true}).waitFor();
+      assert.equal(await sideLog.getByText("这条草稿留在直连框",{exact:true}).count(),0);
+    }
+    await panel.getByRole("button",{name:"更换会话",exact:true}).click();
+    await workspace.locator("#channelForm").waitFor();
+    await checkCentered();
+    await capture("bind-centered");
+    await page.locator("#channelPicker input").fill(alternate.title);
+    await page.locator("#channelPicker [data-index]").filter({hasText:alternate.title}).click();
+    const saved=page.waitForRequest(req=>req.method()==="PUT" && new URL(req.url()).pathname==="/api/channels/ch_draft/threads");
+    await page.locator("#saveChannel").click();
+    assert.equal((await saved).postDataJSON().threads[0].thread_id,alternate.thread_id);
+    await panel.waitFor();
+    await panel.getByText(new RegExp(alternate.title)).first().waitFor();
+    await sideInput.fill("会话连接的未发草稿");
+    await panel.locator("#connectionClose").click();
+    await panel.waitFor({state:"hidden"});
+    await mainLog.getByText("我已经整理好了，发你看一下。",{exact:true}).waitFor();
+    if(width===360) assert.equal(await mainInput.inputValue(),"这条草稿留在直连框");
+    await capture("connection-closed");
+    if (!(await floating.locator("details").evaluate(el=>el.open))) await floating.locator("summary").click();
+    await floating.locator('[data-channel="ch_draft"] [data-action="open"]').click();
+    assert.equal(await sideInput.inputValue(),"会话连接的未发草稿");
+    if(width===360) {
+      assert.equal(await panel.getAttribute("aria-modal"),"true");
+      assert.equal(await workspace.evaluate(el=>el.inert),true);
+      await page.keyboard.press("Escape");
+      await panel.waitFor({state:"hidden"});
+      assert.equal(await workspace.evaluate(el=>el.inert),false);
+    }
+    if (width===1280) {
+      await panel.waitFor();
+      await listAction("group","grp_local").click();
+      await panel.waitFor({state:"hidden"});
+      await workspace.locator("#groupSettings").waitFor();
+      await listAction("chat","bob").click();
+    }
     await page.locator("#peerDetails").click();
     await page.locator("#peerConnections").waitFor();
     await page.locator('#peerConnections [data-action="archive"]').waitFor();
+    await checkCentered();
     await capture("details");
+    await workspace.locator("#detailNewChannel").click();
+    await workspace.locator("#channelForm").waitFor();
+    assert.equal(await workspace.locator("#channelPeer").inputValue(),"bob");
+    await checkCentered();
+    await capture("new-connection-centered");
+    await workspace.locator("#exitSetup").click();
     await backToSidebar();
     await listAction("chat","luna").click();
     assert.equal(await page.locator("#sessionFloat").isVisible(),false);
@@ -308,6 +481,11 @@ async function inspect(theme, width, configured = true) {
     await listAction("pending").click();
     await page.locator("#workspace").getByText("新版本联调",{exact:false}).first().waitFor();
     await capture("invitations");
+    await workspace.locator('[data-invite-id="ch_invite"] [data-action="view"]').click();
+    await panel.getByRole("button",{name:"接受邀请",exact:true}).waitFor();
+    await panel.getByRole("button",{name:"拒绝",exact:true}).waitFor();
+    await capture("connection-pending");
+    await panel.locator("#connectionClose").click();
     await page.reload();
     await listAction("person","bob").waitFor();
     await listAction("person","bob").click();
@@ -325,8 +503,8 @@ async function inspect(theme, width, configured = true) {
     await restore.waitFor();
     await capture("archive-settings");
     await restore.click();
-    await page.locator("#returnPeer").waitFor();
-    await page.locator("#returnPeer").click();
+    await panel.waitFor();
+    await panel.locator("#connectionClose").click();
     await page.locator("#sessionFloat summary").click();
     const pending = page.locator('#sessionFloat [data-channel="ch_invite"]');
     const choice = theme === "dark" ? "accept" : "revoke";

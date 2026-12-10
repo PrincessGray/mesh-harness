@@ -285,6 +285,10 @@ export function channelAgentMembers(channel, account) {
   return [account, channel.peer_account_id].map(owner => ({handle:owner+" 的 Agent", display_name:owner+"的Agent"}));
 }
 
+export function channelAttachments(message) {
+  return message.files?.length ? message.files : message.attachments || [];
+}
+
 export function channelMessageParts(message, accountId, peerId, formatTime) {
   if (message.response_to && message.state === "failed") {
     return [{error:message.sender_id+" 的 Agent："+message.body, meta:formatTime(message.created_at)}];
@@ -294,7 +298,7 @@ export function channelMessageParts(message, accountId, peerId, formatTime) {
   const stateLabel = queuedCowork ? "已送达" : (messageStates[message.state] || message.state);
   const sent = {
     mine, name:message.sender_type === "agent" ? message.sender_id + " 的 Agent" : message.sender_id,
-    body:message.body, files:message.files || message.attachments,
+      body:message.body, files:channelAttachments(message),
     meta:[stateLabel, formatTime(message.created_at)].filter(Boolean).join(" · "),
   };
   if (!message.reply) return [sent];
@@ -360,7 +364,7 @@ export const messageSeq = row => row?.message_number ?? row?.seq ?? 0;
 
 function isOwnRow(kind, row, self) {
   if (kind === "thread" || kind === "guest") return row.role === "user";
-  if (kind === "contact" || kind === "direct") return row.sender_id === self;
+  if (kind === "contact" || kind === "direct") return row.sender_id === self && row.sender_type !== "agent";
   return row.sender_type === "human" && (row.sender_user_id === self || row.sender_user_id === "local");
 }
 

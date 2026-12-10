@@ -1,0 +1,197 @@
+/* The open channel is an independent conversation beside the main workspace. */
+.conn-sidebar {
+  flex: 0 0 clamp(380px, 31vw, 420px);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--border-strong);
+  background: var(--sidebar);
+}
+.conn-backdrop { display: none }
+.conn-head {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 10px;
+  flex: none;
+  padding: 14px 16px 12px;
+  border-block-end: 1px solid var(--border);
+}
+.conn-heading {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.conn-heading .state-dot { flex: none }
+.conn-heading h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+#connectionClose {
+  grid-row: 1;
+  grid-column: 2;
+  justify-self: end;
+  width: 32px;
+  height: 32px;
+}
+.conn-subtitle {
+  grid-column: 1 / -1;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.conn-subtitle { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline }
+.conn-context-status { white-space: nowrap }
+.conn-bindings {
+  flex: 1 1 12rem;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.conn-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  grid-column: 1 / -1;
+  margin-top: 4px;
+}
+#connectionManage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.conn-actions .btn { min-height: 30px; padding: 4px 9px; line-height: 1.4 }
+.conn-manage { position: relative }
+.conn-manage > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.conn-manage > summary::-webkit-details-marker { display: none }
+.conn-manage > summary { justify-content: center; min-width: 32px }
+.conn-menu {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+  min-inline-size: max-content;
+  display: grid;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .16);
+}
+.conn-menu button {
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.conn-menu button:hover, .conn-menu button:focus-visible { background: var(--hover) }
+.agent-filter, .agent-visibility, .conn-manage > summary {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:is(.agent-filter, .agent-visibility):not([aria-pressed="true"]):hover, .conn-manage > summary:hover { background: var(--hover); color: var(--ink) }
+:is(.agent-filter, .agent-visibility)[aria-pressed="true"] {
+  border-color: var(--selection);
+  color: var(--selection-ink);
+  background: var(--selection);
+}
+:is(.agent-filter, .agent-visibility, .conn-manage > summary, #connectionClose):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.agent-visibility-empty {
+  margin: auto;
+  max-inline-size: 27ch;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.conn-sidebar .messages {
+  min-height: 0;
+  padding: 16px;
+  gap: 13px;
+  overscroll-behavior: contain;
+}
+.conn-sidebar .msg-user { max-width: 89% }
+.conn-sidebar .msg-agent { max-width: 95%; gap: 7px }
+.conn-sidebar .msg-agent > div { min-width: 0 }
+.conn-sidebar .msg-agent-head { flex-wrap: wrap; gap: 2px 6px }
+.conn-sidebar .composer-wrap { padding: 10px 12px max(12px, env(safe-area-inset-bottom)) }
+.conn-sidebar .mention-tools { flex-wrap: wrap }
+.conn-sidebar .conn-error:not(:empty) { margin: 8px 12px; color: var(--danger); overflow-wrap: anywhere }
+.conn-sidebar .conn-invite:not([hidden]) { padding-inline: 12px }
+
+.markdown button.file-chip { color: inherit; background: var(--md-mark, var(--hover)); cursor: pointer }
+.markdown button.file-chip:hover > span { text-decoration: underline }
+
+/* Keep the page heading, close action and form aligned on the same reading measure. */
+.setup-page > .setup-nav, .setup-page > .setup-body {
+  inline-size: min(100%, 712px);
+  margin-inline: auto;
+  padding-inline: clamp(16px, 3vw, 28px);
+}
+.setup-page > .setup-nav { min-block-size: 48px }
+@media (min-width: 1080px) {
+  .setup-page > .setup-nav { height: 60px }
+  .setup-page > .setup-body { padding-top: 8px }
+}
+@media (max-width: 1079px) {
+  .conn-sidebar {
+    position: fixed;
+    z-index: 42;
+    inset: 0 0 0 auto;
+    inline-size: min(414px, calc(100% - 16px));
+    box-shadow: -8px 0 32px rgba(0, 0, 0, .18);
+  }
+  .conn-backdrop {
+    display: block;
+    position: fixed;
+    z-index: 41;
+    inset: 0;
+    background: rgba(0, 0, 0, .44);
+  }
+  html[data-theme="light"] .conn-backdrop { background: rgba(15, 23, 36, .3) }
+  .conn-sidebar .conn-manage > summary, .conn-sidebar .agent-filter, #connectionClose { min-height: 36px }
+}
+@media (max-width: 480px) {
+  .conn-sidebar .composer-hint { display: none }
+  .conn-head { padding: 9px 12px }
+  .conn-sidebar .messages { padding: 12px }
+}

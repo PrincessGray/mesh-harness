@@ -1,7 +1,7 @@
 import { normalizeHarness } from "../core/router.mjs";
 import { deliveryPolicy } from "../core/mesh-modes.mjs";
 import { getCloudHubConfig } from "./config.mjs";
-import { prepareOutgoingFiles, prepareBrowserFiles, saveIncomingAttachments, formatAttachmentsBlock } from "./attachments.mjs";
+import { prepareOutgoingFiles, prepareBrowserFiles, saveIncomingAttachments, formatAttachmentsBlock, MAX_INLINE_BYTES } from "./attachments.mjs";
 
 export async function callCloudHub(pathname, { method = "GET", body = null } = {}, cfg = getCloudHubConfig()) {
   if (!cfg) throw new Error("未配置云端协作服务（请设置 LIGHTNING_HUB_URL 与 LIGHTNING_HUB_TOKEN）");
@@ -82,6 +82,25 @@ export async function cloudIdentity(config = getCloudHubConfig()) {
 export function channelMessages(id, since, limit) {
   const params = new URLSearchParams({since, limit});
   return callCloudHub("/v1/channels/" + encodeURIComponent(id) + "/messages?" + params);
+}
+
+// The Hub authorizes the requesting account against this particular channel.
+export async function channelFile(channelId, sha256, cfg = getCloudHubConfig()) {
+  if (!cfg) throw Error("请先登录云端账号");
+  const url = cfg.url + "/v1/blobs/" + sha256 + "?channel_id=" + encodeURIComponent(channelId);
+  const response = await fetch(url, {headers:{Authorization:"Bearer " + cfg.token}, redirect:"error", signal:AbortSignal.timeout(30_000)});
+  if (!response.ok) {
+    const info = await response.json().catch(()=>({}));
+    throw Object.assign(Error(info.error || "附件下载失败"), {status:response.status});
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > MAX_INLINE_BYTES) throw Object.assign(Error("附件超过 20 MB"),{status:413});
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks,size);
 }
 
 function listChannelThreads(channel, cfg = getCloudHubConfig()) {

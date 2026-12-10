@@ -1,13 +1,15 @@
 import { floatingSessions, managedSessions, pendingInvitations, pendingListHtml } from "./network-detail.mjs";
-import { createDirectDrafts, directRoutes, directSubtitle, directComposerState, contactInitial, channelPlaceholder, channelStatus, invitationActions, parseJoinText, createHistoryCache, messageSeq, reconcileOutgoing, runningTurn, thinkingState, archiveChannel, archiveKey, bindingPair, channelState, contactDirectory, createSidebarCache, mentionInsertion, channelAgentMembers, channelMessageParts, requestReactivation, isHistorical, readArchive, readPermanentPeers, restoreChannels, setPeerPermanent, sidebarChannelsKey } from "./connections.mjs";
+import { createDirectDrafts, directRoutes, directSubtitle, directComposerState, contactInitial, invitationActions, parseJoinText, createHistoryCache, messageSeq, reconcileOutgoing, runningTurn, thinkingState, archiveChannel, archiveKey, bindingPair, channelState, contactDirectory, createSidebarCache, mentionInsertion, channelAgentMembers, channelAttachments, channelMessageParts, requestReactivation, isHistorical, readArchive, readPermanentPeers, restoreChannels, setPeerPermanent, sidebarChannelsKey } from "./connections.mjs";
 
 import { displayMessage, escapeHtml as esc, groupMentions, renderMarkdown } from "./markdown.mjs";
 
-import {noteHtml, attachmentLabels, attachFiles, bindComposer, encodeFiles} from "./channel-tools.mjs";
+import {noteHtml, attachmentLabels, attachFiles, bindComposer, downloadAttachment, encodeFiles} from "./channel-tools.mjs";
 import { bindHostRestartBanner } from "./host-restarts.mjs";
 import { networkActivity, networkReadState } from "./network-activity.mjs";
 import { mountNetworkSidebar } from "./network-sidebar.mjs";
 import { openGroupEditor } from "./group-editor.mjs";
+import { mountConnectionSidebar } from "./connection-sidebar.mjs";
+import { agentHiddenEmpty, agentToggleLabel, createAgentVisibility, filterAgentMessages } from "./agent-visibility.mjs";
 
 const $ = (id) => document.getElementById(id);
 const names = {
@@ -64,7 +66,9 @@ function save(key, value) {
   } catch {}
 }
 const historyCache = createHistoryCache(localStorage);
+const agentVisibility = createAgentVisibility();
 const outboxes = new Map();
+const composerDrafts = new Map();
 const directDrafts = createDirectDrafts({
   invite:peer => api("/api/channels","POST",{peer_account_id:peer,channel_kind:"direct",channel_mode:"chat",ttl_sec:3600}),
   send:(id,message) => api("/api/send","POST",{thread:id,message,mode:"chat",
@@ -94,8 +98,10 @@ let subtab = stored(subtabKey, "messages") === "contacts" ? "contacts" : "messag
 let groupsCollapsed = stored(roomIndexKey, false) === true;
 let readState = networkReadState(localStorage, sidebarChannelsKey(account) || "local");
 const activity = networkActivity({api, changed:paintNetwork, observe(id, row, preview) {
-  const visible = !document.hidden && view && !view.setup && (view.activeId || view.id) === id &&
-    (!matchMedia("(max-width:720px)").matches || document.querySelector(".app").classList.contains("detail"));
+  const sidebarId = connectionSidebar.channel?.channel_id;
+  const visible = !document.hidden && (sidebarId === id || (view && !view.setup && (view.activeId || view.id) === id &&
+    (!sidebarId || !matchMedia("(max-width:1079px)").matches) &&
+    (!matchMedia("(max-width:720px)").matches || document.querySelector(".app").classList.contains("detail"))));
   readState.observe(id,row,preview,account.account_id,visible);
 }});
 const network = mountNetworkSidebar({onAction:(action,id) => {
@@ -218,6 +224,8 @@ function watchChannelUpdates() {
         if (!line || controller.signal.aborted || tab !== "messages") continue;
         const {channel_id:id, seq} = JSON.parse(line.slice(6));
         if (!channels.some(c => c.channel_id === id) || !Number.isSafeInteger(seq) || seq < 1) continue;
+        if (connectionSidebar.channel?.channel_id === id) void connectionSidebar.refresh(seq);
+        if (view?.kind === "direct" && view.activeId === id) void refreshView(view);
         void api("/api/channels/"+encode(id)+"/messages?limit=1&since="+(seq-1),"GET",undefined,controller.signal)
           .then(page => { if (!controller.signal.aborted) activity.remember(id,page.messages || []); }).catch(() => {});
       }
@@ -247,6 +255,8 @@ function updateAccount(data) {
   account = next;
   save(accountKey, account);
   if (changed) {
+    composerDrafts.clear();
+    connectionSidebar.reset();
     for (const key of outboxes.keys()) if (key.startsWith("contact:") || key.startsWith("guest:")) outboxes.delete(key);
     directDrafts.clear();
     activity.clear();
@@ -392,6 +402,12 @@ async function loadChannels(background = false) {
       sidebarChannelsKey(stored(accountKey, account)) === sidebarChannelsKey(account)) {
     const latest = (data.channels || []).map(c => ({...c, peer_account_id:c.peer_account_id?.trim() || null}));
     void directDrafts.sync(latest);
+    const selectedChannel = connectionSidebar.channel;
+    if (selectedChannel) {
+      const updated = latest.find(c => c.channel_id === selectedChannel.channel_id);
+      if (updated) connectionSidebar.update(updated);
+      else connectionSidebar.close({restoreFocus:false});
+    }
     if (tab === "messages") activity.schedule("channels", latest);
     if (background && JSON.stringify(latest) === JSON.stringify(channels)) {
       // A same-count rebind changes the grants without changing the channel directory.
@@ -402,12 +418,11 @@ async function loadChannels(background = false) {
           return selectView("direct",person);
         renderChannelHeader(current);
       }
-      if (current?.kind === "contact" && channelState(current.data) !== current.displayedState)
-        return selectView("contact",current.data);
-      if (current?.kind === "contact" && ["active","pending"].includes(channelState(current.data))) {
-        const detail=await api("/api/channels/"+encode(current.id)+"/threads");
-        if (view===current && version===accountVersion && request===channelsRequest) {
-          bindingDetails.set(current.id,{detail});refreshNetworkDetail();
+      if (selectedChannel && ["active","pending"].includes(channelState(selectedChannel))) {
+        const id = selectedChannel.channel_id;
+        const detail=await api("/api/channels/"+encode(id)+"/threads");
+        if (connectionSidebar.channel?.channel_id===id && version===accountVersion && request===channelsRequest) {
+          bindingDetails.set(id,{detail});refreshNetworkDetail();
         }
       }
       return;
@@ -415,13 +430,6 @@ async function loadChannels(background = false) {
     bindingDetails.clear();
     channels = latest;
     sidebarCache.saveChannels(account, channels);
-    if (view?.kind === "contact") {
-      const refreshed = channels.find(c=>c.channel_id===view.id);
-      if (refreshed && (channelState(refreshed) !== view.displayedState ||
-          refreshed.initiator_id !== view.data.initiator_id || refreshed.note !== view.data.note))
-        return selectView("contact",refreshed);
-      if(refreshed)view.data=refreshed;
-    }
     if (view?.kind === "direct") {
       const person = allContacts().find(p => p.id === view.id);
       if (!person) showEmpty();
@@ -507,6 +515,10 @@ const connectionDate = new Intl.DateTimeFormat("zh-CN", {
 });
 const bindingDetails = new Map();
 const inviting = new Set();
+const connectionSidebar = mountConnectionSidebar({
+  root:$("connectionSidebar"), backdrop:$("connectionBackdrop"), api, getAccount:() => account,
+  pairFor, modeName, renderLog, onAction:connectionAction,
+});
 const archivedRows = () => readArchive(localStorage, account);
 function allContacts() {
   return contactDirectory(channels, archivedRows());
@@ -569,6 +581,7 @@ function updateMarkup(root, html) {
 }
 
 function refreshNetworkDetail() {
+  if (connectionSidebar.channel) connectionSidebar.update(connectionSidebar.channel);
   if (view?.kind === "contactDetails") {
     const person = allContacts().find(p=>p.id===view.id);
     updateMarkup($("peerConnections"), managedSessions(person,account.account_id,pairFor));
@@ -578,29 +591,35 @@ function refreshNetworkDetail() {
     const html = floatingSessions(view.data,account.account_id,pairFor);
     updateMarkup($("sessionFloat"),html);
     $("sessionFloat").hidden = !html;
-  } else if (view?.kind === "contact" && $("connectionSubtitle")) {
-    const pair = pairFor(view.data);
-    updateMarkup($("connectionSubtitle"),bindingSubtitle(pair));
-    $("connectionSubtitle").title = pair.mine+" ⇄ "+pair.theirs;
-    if ($("bindChannel")) {
-      const bound = view.data.my_threads_count > 0;
-      $("bindChannel").textContent=bound ? "更换会话" : "绑定我方会话";
-      $("bindChannel").classList.toggle("btn-primary",!bound);
-    }
   }
 }
 
 async function archiveConnection(channel) {
-  const version = accountVersion, current = view;
+  const version = accountVersion;
   const entry = bindingEntry(channel);
   await entry.ready;
   if (version !== accountVersion || !channels.some(c => c.channel_id === channel.channel_id && isHistorical(c))) return;
   archiveChannel(localStorage, account, {channel_id:channel.channel_id,peer:channel.peer_account_id,
     ...bindingPair(channel,entry.detail),mode:modeName(channel),date:dateLabel(channel)});
-  if (view===current && current.kind==="contact") await openPeer(peerKey(channel));
+  if (connectionSidebar.channel?.channel_id === channel.channel_id) connectionSidebar.close();
+  if (view?.kind === "direct" && view.id === channel.peer_account_id) {
+    view.data = allContacts().find(p=>p.id === view.id) || view.data;
+  }
   paintLists();
   refreshNetworkDetail();
   notify("连接已归档");
+}
+async function connectionAction(action, channel) {
+  if (action === "view" || action === "open") return openConnection(channel);
+  if (action === "bind") return showChannelEditor(channel.peer_account_id,channel);
+  if (action === "reactivate") return reactivateConnection(channel);
+  if (action === "archive") return archiveConnection(channel);
+  if (action === "end" && !confirm("结束与 "+(channel.peer_account_id || "对方")+" 的这条连接？")) return;
+  if (["accept", "revoke", "end"].includes(action)) {
+    const version = accountVersion;
+    await api("/api/channels/"+encode(channel.channel_id)+"/"+(action === "end" ? "revoke" : action),"POST",{});
+    if (version === accountVersion) await loadChannels();
+  }
 }
 function wireConnectionActions(container) {
   const busy = new Set();
@@ -609,24 +628,24 @@ function wireConnectionActions(container) {
     if (!row || busy.has(row.dataset.channel)) return;
     const channel = channels.find(c=>c.channel_id===row.dataset.channel);
     if (!channel) return;
-    const action = control.dataset.action, current = view;
+    const action = control.dataset.action;
     busy.add(channel.channel_id);
     control.disabled = true;
     try {
-      if (action === "view" || action === "open") await selectView("contact",channel);
-      else if (action === "bind") showChannelEditor(channel.peer_account_id,channel);
-      else if (action === "reactivate") await reactivateConnection(channel);
-      else if (action === "archive") await archiveConnection(channel);
-      else if (action === "accept" || action === "revoke") {
-        await api("/api/channels/"+encode(channel.channel_id)+"/"+action,"POST",{});
-        if (view === current) await loadChannels();
+      const disclosure = control.closest(".net-float-disclosure");
+      if (disclosure && (action === "view" || action === "open")) {
+        disclosure.open = false;
+        disclosure.querySelector("summary")?.focus({preventScroll:true});
       }
+      await connectionAction(action, channel);
     } catch (err) {notify(err.message);}
     finally {busy.delete(channel.channel_id); control.disabled = false;}
   };
 }
 
 function showContactDetails(peerId) {
+  if (connectionSidebar.channel && connectionSidebar.channel.peer_account_id !== peerId)
+    connectionSidebar.close({restoreFocus:false});
   const person = allContacts().find(p=>p.id===peerId);
   if (!person) return showEmpty();
   if (!person.peerId) return openPeer(person.id);
@@ -652,7 +671,7 @@ function showInvitations() {
     const {inviteId:id,inviteType:type}=row.dataset, action=control.dataset.action;
     const item=type==="group" ? rooms.find(r=>r.room_id===id) : channels.find(c=>c.channel_id===id);
     if (!item) return;
-    if (action==="view") return type==="group" ? showGroup(item) : selectView("contact",item);
+    if (action==="view") return type==="group" ? showGroup(item) : openConnection(item);
     busy.add(id); control.disabled=true;
     try {
       if (type==="group") {
@@ -670,11 +689,9 @@ function showInvitations() {
 
 async function reactivateConnection(channel) {
   if (inviting.has(channel.channel_id)) return;
-  const version = accountVersion, current = view;
+  const version = accountVersion;
   inviting.add(channel.channel_id);
   refreshNetworkDetail();
-  const button = $("rebuildChannel");
-  if (button && current?.id === channel.channel_id) button.disabled = true;
   try {
     const updated = await requestReactivation(channel, api);
     if (version !== accountVersion) return;
@@ -682,11 +699,10 @@ async function reactivateConnection(channel) {
     const fresh = {...channel, ...updated};
     channels = channels.map(c => c.channel_id === channel.channel_id ? fresh : c);
     bindingDetails.delete(channel.channel_id);
-    if (view === current) await selectView("contact",fresh);
+    if (connectionSidebar.channel?.channel_id === channel.channel_id) connectionSidebar.update(fresh);
     await loadChannels();
   } finally {
     inviting.delete(channel.channel_id);
-    if (button) button.disabled = false;
     refreshNetworkDetail();
   }
 }
@@ -717,7 +733,7 @@ function showSettings(cloudOpen = false) {
       if (restored) {
         if (tab !== "messages") await setTab("messages");
         if (scope !== archiveKey(account)) return;
-        await selectView("contact", restored);
+        await openConnection(restored);
       }
       paintLists();
     } catch (err) { notify(err.message); }
@@ -770,7 +786,7 @@ async function networkAction(action,id) {
   if (action === "person") return showContactDetails(id);
   if (action === "channel") {
     const channel = channels.find(row => row.channel_id === id);
-    if (channel) return selectView("contact",channel);
+    if (channel) return openConnection(channel);
   }
   if (action === "guest") {
     const pair = guestPairs.find(row => row.guest_id === id);
@@ -814,6 +830,7 @@ function paintNavigation() {
 }
 async function setTab(next) {
   if (next !== tab) {
+    if (next === "external") connectionSidebar.close({restoreFocus:false});
     sidebarQueries[tab] = $("search").value;
     $("search").value = sidebarQueries[next] || "";
   }
@@ -865,6 +882,7 @@ $("search").addEventListener("keydown", e => {
   }
 });
 function activateView(next) {
+  view?.rememberComposer?.();
   view?.controller?.abort();
   view = next;
   const opened = next?.activeId || next?.id;
@@ -873,6 +891,7 @@ function activateView(next) {
     readState.acknowledge(opened, Date.parse(preview.at));
 }
 function showEmpty() {
+  connectionSidebar.close({restoreFocus:false});
   activateView(null);
   document.querySelector(".app").classList.remove("detail");
   $("workspace").innerHTML =
@@ -910,10 +929,6 @@ function openSetupPage(kind, title, body) {
   $("setupTitle").focus({preventScroll:true});
   $("setupSidebar").onclick = () => document.querySelector(".app").classList.remove("detail");
   on("exitSetup","click", () => {
-    if (previous?.kind === "contact") {
-      const channel = channels.find(c=>c.channel_id===previous.id);
-      return channel ? selectView("contact",channel) : openPeer(peerKey(previous.data));
-    }
     if (previous?.kind === "contactDetails") return showContactDetails(previous.id);
     if (previous?.kind === "invitations") return showInvitations();
     if (previous) return selectView(previous.kind, previous.data);
@@ -989,13 +1004,13 @@ async function openChannelResult(result, page) {
         await selectView("direct",person);
       else if (person) {page.data=person; renderChannelHeader(page); paintLists();}
       void directDrafts.sync(channels);
-    } else await selectView("contact",row);
+    } else await openConnection(row);
     await loadChannels(true);
     return;
   }
   await loadChannels();
   const refreshed = channels.find(c => c.channel_id === id);
-  if (view === page && refreshed && page.kind !== "direct") await selectView("contact",refreshed);
+  if (view === page && refreshed && page.kind !== "direct") await openConnection(refreshed);
 }
 
 function bindPicker(page, root) {
@@ -1092,20 +1107,16 @@ function showChannelEditor(peer = "", channel = null, title = "") {
 }
 function renderChannelHeader(v) {
   const bar = $("invitationBar");
-  let pending = [v.data];
-  if (v.kind === "direct") {
-    const routes = directRoutes(v.data,account.account_id);
-    const {text, title} = directSubtitle(routes.primary);
-    const subtitle = $("directSubtitle");
-    subtitle.textContent = text;
-    if (title) subtitle.title = title;
-    else subtitle.removeAttribute("title");
-    pending = routes.pending;
-    refreshNetworkDetail();
-    paintDirectDraft(v);
-  }
+  const routes = directRoutes(v.data,account.account_id);
+  const {text, title} = directSubtitle(routes.primary);
+  const subtitle = $("directSubtitle");
+  subtitle.textContent = text;
+  if (title) subtitle.title = title;
+  else subtitle.removeAttribute("title");
+  refreshNetworkDetail();
+  paintDirectDraft(v);
   const ids = new Set();
-  for (const channel of pending) {
+  for (const channel of routes.pending) {
     const actions = invitationActions(channel,account.account_id,v.kind);
     if (!actions.length) continue;
     ids.add(channel.channel_id);
@@ -1124,19 +1135,16 @@ function renderChannelHeader(v) {
 }
 
 function mountInvitationCard(v,channel,actions,card) {
-  const incoming = actions.includes("accept"), single = v.kind === "contact";
+  const incoming = actions.includes("accept");
   function action(name,label,primary=false) {
-    const id = single ? ' id="'+(name === "accept" ? "acceptInvite" : "declineInvite")+'"' : "";
-    return '<button type="button" class="btn'+(primary?' btn-primary':'')+'" data-action="'+name+'"'+id+'>'+label+'</button>';
+    return '<button type="button" class="btn'+(primary?' btn-primary':'')+'" data-action="'+name+'">'+label+'</button>';
   }
   card.innerHTML = '<div class="invite-copy"><strong>' + (incoming ? "收到连接邀请" : "等待对方接受") +
     '</strong><span>' + esc(channel.peer_account_id || "公开邀请") + ' · ' + esc(modeName(channel)) + '</span></div>' +
     '<div class="invite-actions">'+(incoming ? action("accept","接受邀请",true)+action("revoke","拒绝") :
       action("revoke","撤销邀请"))+'</div>'+
-    noteHtml(channel.note) + (incoming && channel.channel_kind !== "direct" ? '<div class="binding-picker"'+(single ? ' id="incomingPicker"' : '')+'></div>' : '') +
+    noteHtml(channel.note) +
     '<div class="invite-error" role="alert"></div>';
-  const picker=card.querySelector(".binding-picker");
-  const pick = picker ? bindPicker(v,picker) : () => null;
   let busy=false;
   card.onclick = async e => {
     const button=e.target.closest("[data-action]");
@@ -1148,9 +1156,7 @@ function mountInvitationCard(v,channel,actions,card) {
     const error=card.querySelector("[role=alert]");
     error.textContent="";
     try {
-      const my_thread=pick();
-      const result=await api("/api/channels/"+encode(channel.channel_id)+"/"+action,"POST",
-        action==="accept" && my_thread ? {my_thread} : {});
+      const result=await api("/api/channels/"+encode(channel.channel_id)+"/"+action,"POST",{});
       if (view !== v) return;
       await openChannelResult(result,v);
     } catch(err) {error.textContent=err.message;}
@@ -1354,6 +1360,7 @@ async function showPair(preselected = view?.kind === "thread" ? view.data : null
   ]);
 }
 async function showGroup(room = null) {
+  if (room) connectionSidebar.close({restoreFocus:false});
   if (view?.kind === "groupSetup" && !room) {
     document.querySelector(".app").classList.add("detail");
     return;
@@ -1420,8 +1427,10 @@ function humanName(room, id) {
 }
 function renderMessages(v, prepend = false) {
   if (view !== v) return;
-  const box = $("log"),
-    oldHeight = box.scrollHeight,
+  renderLog(v, $("log"), $("chatAgentFilter"), prepend);
+}
+function renderLog(v, box, filterButton, prepend = false) {
+  const oldHeight = box.scrollHeight,
     top = box.scrollTop;
   const bottom = oldHeight - box.clientHeight - top < 40;
   const members = v.kind === "group" ? v.data.members.filter(m => m.status === "active" || !m.status)
@@ -1437,7 +1446,19 @@ function renderMessages(v, prepend = false) {
     return html;
   };
   const cleanBody = (text, role) => bodyHtml(displayMessage(text, role), role === "assistant");
-  const rows = v.rows.flatMap((m) => {
+  const scope = v.kind === "group" && v.data.scope !== "cloud" ? "local" : sidebarChannelsKey(account);
+  const id = v.kind === "contact" ? v.data.channel_id : v.id;
+  const hidden = Boolean(filterButton && agentVisibility.get(scope,v.kind,id));
+  const filtered = filterAgentMessages(v.kind,v.rows,hidden);
+  if (filterButton) {
+    filterButton.setAttribute("aria-pressed",String(hidden));
+    filterButton.textContent = agentToggleLabel(hidden,filtered.hiddenCount);
+    filterButton.onclick = () => {
+      agentVisibility.toggle(scope,v.kind,id);
+      renderLog(v,box,filterButton);
+    };
+  }
+  const rows = filtered.rows.flatMap((m) => {
     if (v.kind === "group" && m.sender_type === "system")
       return '<div class="group-system"><span>'+esc(m.content)+'</span></div>';
     if (v.kind === "group")
@@ -1461,7 +1482,7 @@ function renderMessages(v, prepend = false) {
         if (part.error) return '<div class="channel-error" role="note"><strong>投递失败：</strong>' + esc(part.error) +
           (part.meta ? ' <small>' + esc(part.meta) + '</small>' : '') + '</div>';
         return messageHtml({...part, bodyHtml:part.reply ? cleanBody(part.reply,"assistant") :
-          cleanBody(part.body,m.sender_type === "agent" ? "assistant" : "user") + attachmentLabels(part.files)});
+          cleanBody(part.body,m.sender_type === "agent" ? "assistant" : "user") + attachmentLabels(part.files, m.seq)});
       });
     }
     return messageHtml({
@@ -1476,7 +1497,7 @@ function renderMessages(v, prepend = false) {
   for (const item of v.pending) {
     if (!item.echo) rows.push(messageHtml({mine:true, name:"你", bodyHtml:bodyHtml(item.text) + attachmentLabels(item.files),
       delivery:item.posting ? "发送中…" : "", error:item.error}));
-    if (item.branchReply) rows.push(messageHtml({name:names[v.data.harness], harness:v.data.harness,
+    if (item.branchReply && !hidden) rows.push(messageHtml({name:names[v.data.harness], harness:v.data.harness,
       bodyHtml:cleanBody(item.branchReply,"assistant")}));
   }
   if (v.kind === "thread") {
@@ -1490,11 +1511,34 @@ function renderMessages(v, prepend = false) {
   v.bodyCache = currentBodies;
   const html =
     (v.before != null ? button("earlier", "加载更早消息") : "") +
-    (rows.join("") || empty("暂无消息"));
+    (rows.join("") || (hidden && filtered.hiddenCount ? '<div class="agent-visibility-empty">'+esc(agentHiddenEmpty(filtered.hiddenCount))+'</div>' : empty("暂无消息")));
   if (v.rendered === html) return;
   v.rendered = html;
   box.innerHTML = html;
-  if ($("earlier")) on("earlier", "click", () => loadEarlier(v));
+  const earlier = box.querySelector("#earlier");
+  if (earlier) earlier.onclick = () => loadEarlier(v).catch(err=>notify(err.message));
+  if (v.kind === "contact" || v.kind === "direct") {
+    box.onclick = async event => {
+      const button = event.target.closest("button[data-file-index]");
+      if (!button || button.disabled) return;
+      const row = v.rows.find(m=>String(m.seq)===button.dataset.fileSeq);
+      const file = row && channelAttachments(row)[Number(button.dataset.fileIndex)];
+      if (!file) return;
+      const version = accountVersion;
+      button.disabled = true;
+      try {
+        const blob = await downloadAttachment(file, v.activeId || id, window.__BRIDGE_TOKEN__);
+        if (version !== accountVersion) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = String(file.name || file.rel_path || "附件").split(/[\\/]/).pop() || "附件";
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(url), 30000);
+      } catch (err) { notify("附件下载失败：" + err.message); }
+      finally { button.disabled = false; }
+    };
+  }
   box.scrollTop = prepend
     ? top + box.scrollHeight - oldHeight
     : bottom
@@ -1621,7 +1665,6 @@ async function refreshView(v, force = false) {
         wait = 0;
       } while (batch.length === 64);
     } else {
-      if (v.kind === "contact" && channelState(v.data) !== "active" && v.historyReady && !force) return;
       // Refresh the tail so a later cloud receipt updates the original message.
       const since = force ? 0 : (v.rows.at(-100)?.seq || 1) - 1;
       const kept = v.rows.filter((m) => m.seq <= since);
@@ -1680,15 +1723,20 @@ async function refreshView(v, force = false) {
 async function openPeer(id) {
   const person = allContacts().find(p => p.id === id);
   if (!person) { showEmpty(); paintLists(); return; }
-  return person.peerId ? selectView("direct",person) : selectView("contact",person.selected);
+  return person.peerId ? selectView("direct",person) : openConnection(person.selected);
 }
-
-function bindingSubtitle(pair) {
-  const side=(label,text) => {
-    const title=text.startsWith(label) ? text.slice(label.length) : text;
-    return '<span class="binding-side" title="'+esc(text)+'"><span>'+label+'：</span><span class="binding-name">'+esc(title)+'</span></span>';
-  };
-  return side("我方",pair.mine)+'<span aria-hidden="true">⇄</span>'+side("对方",pair.theirs);
+async function openConnection(channel) {
+  if (!channel) return;
+  if (tab !== "messages") void setTab("messages").catch(err=>notify(err.message));
+  const person = allContacts().find(p=>p.id === peerKey(channel));
+  if (channel.channel_kind === "direct") return person ? selectView("direct",person) : showEmpty();
+  const primary = person?.peerId && (view?.kind !== "direct" || view.id !== person.id)
+    ? selectView("direct",person) : null;
+  connectionSidebar.open(channel);
+  const preview = activity.previews.get(channel.channel_id);
+  if (preview) readState.acknowledge(channel.channel_id,Date.parse(preview.at));
+  paintNetwork();
+  await primary;
 }
 
 function paintDirectDraft(v) {
@@ -1725,33 +1773,28 @@ function paintDirectDraft(v) {
 }
 
 async function selectView(kind, data) {
+  if (connectionSidebar.channel && (kind !== "direct" || data.peerId !== connectionSidebar.channel.peer_account_id))
+    connectionSidebar.close({restoreFocus:false});
   if (kind === "group" && data.my_status === "pending") return showGroup(data);
   if (kind === "peer") return openPeer(data.id);
-  if (kind === "contact" && data.channel_kind === "direct") {
-    const person = allContacts().find(p => p.connections.some(c => c.channel_id === data.channel_id));
-    if (person) return selectView("direct",person);
-    return showEmpty();
-  }
   const id =
     kind === "thread"
       ? keyOf(data)
       : kind === "group"
         ? data.room_id
         : kind === "guest" ? data.guest_id : kind === "direct" ? data.id : data.channel_id;
-  const isDirect=kind === "direct", isPerson=isDirect || kind === "contact";
+  const isDirect=kind === "direct";
   const activeId=isDirect ? directRoutes(data,account.account_id).active?.channel_id : undefined;
   const channelId=isDirect ? activeId : id;
-  const chatKey = isPerson ? "contact:"+JSON.stringify([sidebarChannelsKey(account), channelId ?? id]) : kind==="group" && data.scope==="cloud" ? "group:"+JSON.stringify([sidebarChannelsKey(account),id]) : kind+":"+id;
-  const sameView=isPerson && view?.kind===kind && view.id===id;
+  const chatKey = isDirect ? "contact:"+JSON.stringify([sidebarChannelsKey(account), channelId ?? id]) : kind==="group" && data.scope==="cloud" ? "group:"+JSON.stringify([sidebarChannelsKey(account),id]) : kind+":"+id;
+  const sameView=isDirect && view?.kind===kind && view.id===id;
   const continuing=sameView && view.chatKey===chatKey;
   const previousLog = continuing && $("log");
   const previousTop = previousLog && previousLog.scrollHeight - previousLog.clientHeight - previousLog.scrollTop > 40
     ? previousLog.scrollTop : null;
-  const draft = sameView ? (view.pausedDraft || $("message")?.value) : "";
   const cached = ["thread","group"].includes(kind) && historyCache.read(chatKey);
   const v = {
     kind, data, id, chatKey, activeId, accountScope:sidebarChannelsKey(account),
-    displayedState:kind === "contact" ? channelState(data) : null,
     controller: kind === "guest" ? new AbortController() : null,
     pending: outboxes.get(chatKey) || [],
     rows: continuing ? view.rows : cached?.rows || [],
@@ -1772,39 +1815,38 @@ async function selectView(kind, data) {
           "/messages",
   };
   activateView(v);
+  const draftKey = JSON.stringify([v.accountScope,kind,id]);
+  const draft = composerDrafts.get(draftKey);
   paintLists();
   document.querySelector(".app").classList.add("detail");
-  const isGroup = kind === "group",
-    peer = isDirect ? data.peerId : data.peer_account_id;
-  const canAttach = isDirect ? !!activeId : kind === "contact" && channelState(data) === "active";
+  const isGroup = kind === "group", peer = data.peerId;
+  const canAttach = isDirect && !!activeId;
   $("workspace").innerHTML =
-    '<section class="chat-pane">' + (kind === "contact" && peer ? '<div class="net-backline">'+button("returnPeer","← 返回与 "+peer+" 的聊天")+'</div>' : '') + '<header class="chat-head"><div class="chat-head-left"><button class="icon-btn mobile-back" id="back" aria-label="返回列表">‹</button>' +
-    (isPerson ? '<span class="avatar-circle contact-avatar">'+esc(contactInitial(peer))+'</span>' : isGroup ? '<span class="avatar-circle">#</span>' : icon(data.harness)) +
+    '<section class="chat-pane"><header class="chat-head"><div class="chat-head-left"><button class="icon-btn mobile-back" id="back" aria-label="返回列表">‹</button>' +
+    (isDirect ? '<span class="avatar-circle contact-avatar">'+esc(contactInitial(peer))+'</span>' : isGroup ? '<span class="avatar-circle">#</span>' : icon(data.harness)) +
     '<div><div class="chat-head-title">' +
     esc(
-      isPerson ? peer || "待领取邀请" : kind === "guest" ? "配对聊天" : data.title || data.thread_id,
+      isDirect ? peer || "待领取邀请" : kind === "guest" ? "配对聊天" : data.title || data.thread_id,
     ) +
-    '</div><div class="chat-head-sub"' + (isDirect ? ' id="directSubtitle"' : kind === "contact" ? ' id="connectionSubtitle"' : '') + '>' +
-    (kind === "contact" ? bindingSubtitle(bindingPair(data,bindingEntry(data).detail)) : esc(
+    '</div><div class="chat-head-sub"' + (isDirect ? ' id="directSubtitle"' : '') + '>' +
+    esc(
       isGroup
         ? data.users.length + " 人 · " + data.members.length + " 位 Agent"
         : kind === "thread"
           ? names[data.harness] + " · 本机外部会话"
           : kind === "guest" ? new URL(data.hub_url).host + " · " + modeNames[data.mode] : "",
-    )) +
-    '</div>' + (kind === "guest" || (kind === "contact" && channelState(data) !== "pending") ? noteHtml(data.note) : "") +
-    '</div></div><div class="actions"><span class="chip thread-status" id="turnStatus"'+(isGroup || isPerson || kind === 'guest'?' hidden':'')+'></span>' +
+    ) +
+    '</div>' + (kind === "guest" ? noteHtml(data.note) : "") +
+    '</div></div><div class="actions"><span class="chip thread-status" id="turnStatus"'+(kind !== 'thread'?' hidden':'')+'></span>' +
+    (isGroup || isDirect ? '<button type="button" class="btn agent-visibility" id="chatAgentFilter" data-agent-filter aria-pressed="false">隐藏 Agent</button>' : "") +
     (kind === "thread"
       ? '<span data-cloud-only>' + button("threadPair", "⚡ 生成连接口令") + '</span>'
       : isGroup
         ? '<button type="button" id="groupSettings" class="icon-btn net-more" aria-label="群设置 / 成员" title="群设置 / 成员">···</button>'
         : kind === "guest" ? (data.my_thread ? button("openGuestSession",data.my_thread.title) : "") + button("guestList","我的配对") : '') +
-    (isDirect ? '<button type="button" id="peerDetails" class="icon-btn net-more" aria-label="聊天与连接详情" title="聊天与连接详情">···</button>' : kind === "contact" ? (["active","pending"].includes(channelState(data)) ? button("bindChannel",data.my_threads_count ? "更换会话" : "绑定我方会话",!data.my_threads_count) : "") +
-      (channelState(data)==="active" ? button("endChannel","结束连接") : "") +
-      (isHistorical(data) ? button("archiveChannel","归档") : "") : "") +
+    (isDirect ? '<button type="button" id="peerDetails" class="icon-btn net-more" aria-label="聊天与连接详情" title="聊天与连接详情">···</button>' : "") +
     '</div></header>' + (isDirect ? '<section id="sessionFloat" aria-label="会话连接" class="net-float" hidden></section>' : '') + '<section id="invitationBar" class="invitation-bar" hidden></section><div id="log" class="messages"></div>' +
     (isGroup ? '<div id="groupRuntime" class="group-runtime" role="status" aria-live="polite"></div>' : "") + '<div id="viewError" role="status"></div><div class="composer-wrap">' +
-    (kind === "contact" && peer && isHistorical(data) ? '<div class="rebuild-bar">' + button("rebuildChannel","重建连接") + '</div>' : '') +
     (isDirect ? '<div id="directDraft" role="status" aria-live="polite"></div>' : "") +
     '<form id="sendForm" class="composer"><div class="mention-tools" id="mentions"></div>' +
     (canAttach ? '<div class="file-tray" id="fileTray"></div><div data-file-error role="alert"></div>' : '') +
@@ -1820,22 +1862,16 @@ async function selectView(kind, data) {
     hasFiles: Boolean(files?.count),
     blocked: v.directSendBlocked || v.pending.some(item => item.posting),
   }));
-  if (isPerson) {
-    if (!isDirect) $("connectionSubtitle").title = $("connectionSubtitle").textContent;
-    if (isDirect) {
-      wireConnectionActions($("sessionFloat"));
-      on("peerDetails","click",()=>showContactDetails(peer));
-    }
-    if ($("returnPeer")) on("returnPeer","click",()=>openPeer(peer));
-    if ($("archiveChannel")) on("archiveChannel","click",()=>archiveConnection(v.data));
-    if ($("bindChannel")) on("bindChannel","click",()=>showChannelEditor(peer,data));
-    if ($("endChannel")) on("endChannel","click",async()=>{
-      if (!confirm("结束与 "+peer+" 的这条连接？")) return;
-      const b=$("endChannel"); b.disabled=true;
-      try {const ended=await api("/api/channels/"+encode(id)+"/revoke","POST",{});if(view===v)await openChannelResult(ended,v);}
-      finally{b.disabled=false;}
-    });
-    if ($("rebuildChannel")) on("rebuildChannel","click",()=>reactivateConnection(v.data));
+  if (isDirect || isGroup) v.rememberComposer = () => {
+    if (v.accountScope !== sidebarChannelsKey(account)) return;
+    const text = input.value || v.pausedDraft || "";
+    const selected = files ? files.take() : draft?.files || [];
+    if (text || selected.length) composerDrafts.set(draftKey,{text,files:selected});
+    else composerDrafts.delete(draftKey);
+  };
+  if (isDirect) {
+    wireConnectionActions($("sessionFloat"));
+    on("peerDetails","click",()=>showContactDetails(peer));
     renderChannelHeader(v);
   }
   $("back").onclick = () =>
@@ -1850,15 +1886,6 @@ async function selectView(kind, data) {
       const latest=await api("/api/groups/"+encode(v.id));
       if(view===v)await showGroup(latest);
     });
-  }
-  if (kind === "contact" && channelState(data) === "active") {
-    const agents = channelAgentMembers(data,account.account_id);
-    if (agents.length) renderMentionChips(v, ["所有人", ...agents.map(m => m.handle)]);
-  }
-  if (kind === "contact" && channelState(data) !== "active") {
-    $("message").disabled = true;
-    v.syncComposer();
-    $("message").placeholder = channelPlaceholder(data,account.account_id);
   }
   if (canAttach) $("chooseFiles").onclick=()=>$("channelFiles").click();
   form.onsubmit = async (e) => {
@@ -1889,7 +1916,7 @@ async function selectView(kind, data) {
         item.after = (await v.firstHistory) ?? messageSeq(v.rows.at(-1));
       }
       const attachments = picked.length ? await encodeFiles(picked) : undefined;
-      if ((isPerson || data.scope==="cloud") && v.accountScope !== sidebarChannelsKey(account))
+      if ((isDirect || data.scope==="cloud") && v.accountScope !== sidebarChannelsKey(account))
         throw new Error("云端账号已切换，请在当前账号重新发送");
       const receipt = kind === "guest" ? await api(v.history,"POST",{body:message,idempotency_key:crypto.randomUUID()}) : isGroup ? await api(v.history, "POST", {content:message}) :
         await api("/api/send", "POST", {
@@ -1927,7 +1954,10 @@ async function selectView(kind, data) {
   v.firstHistory = new Promise(resolve => { v.resolveHistory = resolve; });
   renderMessages(v);
   if (previousTop !== null) $("log").scrollTop = previousTop;
-  if (draft) input.value = draft;
+  if (draft) {
+    input.value = draft.text;
+    if (draft.files.length) files?.restore(draft.files);
+  }
   v.syncComposer();
   if (isDirect) {
     paintDirectDraft(v);

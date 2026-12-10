@@ -10,9 +10,38 @@ export function sizeLabel(size) {
   return (size / (1024 * 1024)).toFixed(1) + " MB";
 }
 
-export function attachmentLabels(files) {
-  return (files || []).map(f => '<span class="file-chip"><span>' + esc(f.rel_path || f.name) +
-    '</span><small>' + esc(sizeLabel(f.size)) + '</small></span>').join("");
+const blobHash = /^[a-f0-9]{64}$/;
+export function attachmentLabels(files, seq) {
+  return (files || []).map((file,index) => {
+    const label = file.rel_path || file.name || "附件";
+    const content = '<span>' + esc(label) + '</span><small>' + esc(sizeLabel(file.size)) + '</small>';
+    if (Number.isSafeInteger(seq) && (typeof file.content_base64 === "string" || blobHash.test(file.sha256))) {
+      return '<button type="button" class="file-chip" data-file-seq="'+seq+'" data-file-index="'+index+
+        '" title="下载附件" aria-label="下载 '+esc(label)+'">'+content+'</button>';
+    }
+    return '<span class="file-chip">'+content+'</span>';
+  }).join("");
+}
+
+export async function downloadAttachment(file, channelId, token) {
+  let blob;
+  if (typeof file.content_base64 === "string") {
+    if (file.content_base64.length > Math.ceil(20 * 1024 * 1024 / 3) * 4) throw Error("附件超过 20 MB");
+    blob = new Blob([Uint8Array.from(atob(file.content_base64), c=>c.charCodeAt(0))]);
+  } else {
+    if (!blobHash.test(file.sha256)) throw Error("没有可下载的附件内容");
+    const path = "/api/channels/"+encodeURIComponent(channelId)+"/files/"+file.sha256;
+    const response = await fetch(path,{headers:token ? {Authorization:"Bearer "+token} : {},cache:"no-store"});
+    if (!response.ok) throw Error((await response.json().catch(()=>({}))).error || "HTTP "+response.status);
+    blob = await response.blob();
+  }
+  if (file.size != null && file.size !== blob.size) throw Error("附件大小与消息记录不符");
+  if (file.sha256) {
+    const digest = await crypto.subtle.digest("SHA-256",await blob.arrayBuffer());
+    const hash = Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+    if (hash !== file.sha256) throw Error("附件完整性校验失败");
+  }
+  return blob;
 }
 
 // Keep click and keyboard submission on the same native form path.

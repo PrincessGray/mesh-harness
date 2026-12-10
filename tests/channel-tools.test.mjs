@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {attachmentLabels, bindComposer} from "../src/ui/channel-tools.mjs";
-import {contactDirectory} from "../src/ui/connections.mjs";
+import {attachmentLabels, bindComposer, downloadAttachment} from "../src/ui/channel-tools.mjs";
+import {contactDirectory, reconcileOutgoing} from "../src/ui/connections.mjs";
 import {prepareBrowserFiles,MAX_INLINE_BYTES} from "../src/cloud/attachments.mjs";
 
 test("contact opens the newest visible active channel before pending or revoked connections",()=>{
@@ -18,6 +18,29 @@ test("attachment labels escape filenames, show byte counts and ignore base64 con
   assert.deepEqual(prepareBrowserFiles([{name:"empty.txt",size:0,content_base64:""}])[0].size,0);
   const tooBig="A".repeat(Math.ceil(MAX_INLINE_BYTES/3)*4+4);
   assert.throws(()=>prepareBrowserFiles([{name:"large",content_base64:tooBig}]),/20 MB/);
+});
+
+test("stored attachments are downloadable by row without embedding payloads or tokens in markup",async()=>{
+  const file={name:"note.txt",size:3,content_base64:"YWJj",
+    sha256:"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"};
+  const html=attachmentLabels([file],7);
+  assert.match(html,/button[^>]+data-file-seq="7" data-file-index="0"/);
+  assert.doesNotMatch(html,/YWJj|ba7816bf/);
+  assert.doesNotMatch(attachmentLabels([{name:"draft",size:3}],7),/<button/);
+  assert.equal(await (await downloadAttachment(file,"ch_test")).text(),"abc");
+  await assert.rejects(downloadAttachment({...file,size:2},"ch_test"),/大小/);
+  await assert.rejects(downloadAttachment({...file,sha256:"0".repeat(64)},"ch_test"),/完整性/);
+});
+
+test("a human draft is acknowledged only by the human's message in a mixed channel",()=>{
+  for (const kind of ["direct","contact"]) {
+    const pending=[{text:"收到",after:4}];
+    const row={seq:5,sender_id:"alice",sender_type:"agent",body:"收到"};
+    reconcileOutgoing(pending,[row],kind,"alice");
+    assert.equal(pending[0].echo,undefined);
+    reconcileOutgoing(pending,[row,{...row,seq:6,sender_type:"human"}],kind,"alice");
+    assert.equal(pending[0].echo,6);
+  }
 });
 
 function composerFixture() {

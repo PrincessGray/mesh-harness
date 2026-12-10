@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import {createHash} from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import {mkdtemp, rm} from "node:fs/promises";
@@ -34,6 +35,8 @@ async function stop(server) {
   server.closeAllConnections();
   await new Promise(r=>server.close(r));
 }
+const blobBytes = Buffer.from([0,137,10,255,0,64,115]);
+const blobHash = createHash("sha256").update(blobBytes).digest("hex");
 async function fixture(t) {
   const dir = await mkdtemp(path.join(os.tmpdir(),"mesh-invite-join-"));
   const keys=["AGENT_MESH_CLOUD_DB","LIGHTNING_HUB_URL","LIGHTNING_HUB_TOKEN"];
@@ -51,6 +54,11 @@ async function fixture(t) {
     function send(status,data){res.writeHead(status,{"content-type":"application/json"}).end(JSON.stringify(data));}
     if(url.pathname==="/v1/me")return send(200,{account_id:auth?.endsWith("bob")?"bob":"alice"});
     if(url.pathname==="/v1/sync/check")return send(200,{missing:body.hashes});
+    if(url.pathname.startsWith("/v1/blobs/") && req.method==="GET"){
+      if(auth !== "Bearer fixture-bob" || url.searchParams.get("channel_id") !== "ch_1") return send(403,{error:"没有该频道的文件权限"});
+      if(url.pathname !== "/v1/blobs/"+blobHash) return send(404,{error:"文件不存在"});
+      return res.writeHead(200,{"content-type":"application/octet-stream","content-length":String(blobBytes.length)}).end(blobBytes);
+    }
     if(url.pathname.startsWith("/v1/blobs/"))return send(200,{ok:true});
     if(url.pathname==="/v1/channels" || url.pathname.startsWith("/v1/channels/")){
       if(body.invite_token==="inv_used")return send(410,{error:"邀请码已失效"});
@@ -88,7 +96,7 @@ async function fixture(t) {
     const res=await fetch(address+p,{method,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:body&&JSON.stringify(body)});
     return {status:res.status,data:await res.json()};
   }
-  return {hub,api,requests,restart,dir};
+  return {hub,api,requests,restart,dir,raw:(p,headers)=>fetch(address+p,{headers})};
 }
 
 test("HTTP accept, decline, revoke and code join forward the right identity and invited thread",async t=>{
@@ -197,4 +205,25 @@ test("reactivation proxy calls the same channel and only accepts an optional not
     assert.deepEqual(requests.at(-1),{method:"POST",path:"/v1/channels/ch_1/reactivate",
       auth:"Bearer fixture-bob",body:input.note ? {note:input.note} : {}});
   }
+});
+
+test("channel attachment download checks both credentials and channel membership and preserves the bytes",async t=>{
+  const {hub,raw,requests}=await fixture(t);
+  setCloudHubConfig({url:hub,token:"fixture-bob"});
+  const download=id=>"/api/channels/"+id+"/files/"+blobHash;
+  const localAuth={Authorization:"Bearer fixture-local-access"};
+  const count=requests.length;
+  const blocked=await raw(download("ch_1"),{});
+  assert.equal(blocked.status,401);
+  await blocked.arrayBuffer();
+  assert.equal(requests.length,count);
+  const wrong=await raw(download("ch_other"),localAuth);
+  assert.equal(wrong.status,403);
+  await wrong.arrayBuffer();
+  const ok=await raw(download("ch_1"),localAuth);
+  assert.equal(ok.status,200);
+  assert.match(ok.headers.get("content-type"),/application\/octet-stream/);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()),blobBytes);
+  assert.equal(requests.at(-1).path,"/v1/blobs/"+blobHash);
+  assert.equal(requests.at(-1).auth,"Bearer fixture-bob");
 });

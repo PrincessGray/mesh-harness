@@ -76,7 +76,7 @@ test("dashboard routes serve the packaged UI, its modules and icons", async t =>
     const expected = source.replace("</head>", '<script>window.__BRIDGE_TOKEN__="test";</script>\n</head>');
     assert.equal(await response.text(), expected);
   }
-  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs", "/ui/network-sidebar.mjs", "/ui/network-activity.mjs", "/ui/network-detail.mjs"]) {
+  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs", "/ui/network-sidebar.mjs", "/ui/network-activity.mjs", "/ui/network-detail.mjs", "/ui/connection-sidebar.mjs", "/ui/agent-visibility.mjs"]) {
     const module = await fetch(base + path);
     assert.equal(module.status, 200, path);
     assert.match(module.headers.get("content-type"), /javascript/);
@@ -142,6 +142,27 @@ test("external rows drag and select the filtered local session, including identi
   assert.match(list.innerHTML,/class="row-item selected" aria-current="true" draggable="true" data-index="1"/);
 });
 
+test("opening a connection preserves the current chat, selects its owner when needed and accepts anonymous invites", async () => {
+  const source = await readFile(new URL("../src/ui/app.mjs", import.meta.url),"utf8");
+  const active = {id:"peer",peerId:"peer"}, calls = [];
+  const ctx = vm.createContext({tab:"messages", view:{kind:"direct",id:active.id},
+    allContacts:()=>[active],peerKey:c=>c.peer_account_id || c.channel_id,
+    selectView:(kind,p)=>calls.push([kind,p.id]),connectionSidebar:{open:c=>calls.push(["side",c.channel_id])},
+    activity:{previews:new Map()},paintNetwork(){}});
+  vm.runInContext(source.match(/^async function openConnection\([^]*?^}/m)[0],ctx);
+  const open = channel => {ctx.channel=channel;return vm.runInContext("openConnection(channel)",ctx);};
+  const session={channel_id:"ch_session",peer_account_id:"peer",channel_kind:"session"};
+  await open(session);
+  assert.deepEqual(calls.splice(0),[["side","ch_session"]]);
+  ctx.view={kind:"invitations",setup:true};
+  await open(session);
+  assert.deepEqual(calls.splice(0),[["direct","peer"],["side","ch_session"]]);
+  await open({...session,peer_account_id:null});
+  assert.deepEqual(calls.splice(0),[["side","ch_session"]]);
+  await open({...session,channel_kind:"direct"});
+  assert.deepEqual(calls,[["direct","peer"]]);
+});
+
 test("network search stays visible while Harness keeps its own collapsible filter", async () => {
   const source = await readFile(new URL("../src/ui/app.mjs", import.meta.url), "utf8");
   const fields = new Map();
@@ -151,7 +172,7 @@ test("network search stays visible while Harness keeps its own collapsible filte
   }
   const ctx = vm.createContext({$,externalSearchOpen:false,tab:"external",sidebarQueries:{},filter:"all",
     sidebarCache:{saveNavigation(){}},paintNavigation:()=>vm.runInContext("paintSearch()",ctx),
-    paintNetwork(){},loadThreads(){},loadRooms(){},loadChannels(){},loadGuests(){}});
+    connectionSidebar:{close(){}},paintNetwork(){},loadThreads(){},loadRooms(){},loadChannels(){},loadGuests(){}});
   for (const name of ["paintSearch","setTab"]) {
     vm.runInContext(source.match(new RegExp("^(?:async )?function "+name+"\\([^]*?^}","m"))[0],ctx);
   }

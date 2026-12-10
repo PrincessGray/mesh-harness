@@ -6,7 +6,7 @@ import { forDisplay, formatMcpResult } from "../core/addresses.mjs";
 import { defaultRestartHost } from "../setup.mjs";
 import { TOOLS } from "../mesh-tool-definitions.mjs";
 import { getCloudHubConfig, setCloudHubConfig, clearCloudHubConfig } from "../cloud/config.mjs";
-import { callCloudHub, routedTurnStatus, channelScope, listAgentChannels, acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
+import { callCloudHub, routedTurnStatus, channelScope, listAgentChannels, acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, channelFile, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
 import { createPairHost } from "../cloud/pair.mjs";
 import { createGroups } from "../core/groups.mjs";
 import { createCloudSseReceiver } from "../cloud/sse.mjs";
@@ -459,6 +459,13 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         return sendJson(res, 201, await createChannelInvite(await readJsonBody(req)), true);
       }
 
+      const file = /^\/api\/channels\/(ch_[\w-]+)\/files\/([a-f0-9]{64})$/.exec(pathname);
+      if (file && req.method === "GET") {
+        const bytes = await channelFile(file[1],file[2]);
+        res.writeHead(200, {"Content-Type":"application/octet-stream","Content-Disposition":"attachment",
+          "Content-Length":bytes.length,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
+        return res.end(bytes);
+      }
       const channel = /^\/api\/channels\/(ch_[\w-]+)\/messages$/.exec(pathname);
       if (channel && req.method === "GET") {
         return sendJson(res,200,await channelMessages(channel[1],url.searchParams.get("since") || "0",url.searchParams.get("limit") || "100"),true);

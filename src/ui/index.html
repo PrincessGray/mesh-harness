@@ -13,23 +13,23 @@
       --panel: #2c2c2c;
       --elevated: #313131;
       --hover: rgba(255, 255, 255, .065);
-      --active: rgba(14, 165, 233, .16);
+      --active: var(--accent-soft);
       --border: rgba(255, 255, 255, .07);
       --border-strong: rgba(255, 255, 255, .17);
       --ink: #ededed;
       --muted: #b5b7bb;
       --quiet: #a0a2a5;
-      --accent: #69cafa;
-      --tab-accent: #0ea5e9;
-      --accent-soft: rgba(14, 165, 233, .15);
-      --selection: #0277b5;
-      --selection-ink: #fff;
-      --selection-secondary: #f0faff;
-      --badge: #fa5151;
-      --badge-ink: #21090e;
-      --own-fill: #2cb5f3;
-      --own-ink: #071e2d;
-      --own-link: #02344c;
+      --accent: #5fb4de;
+      --tab-accent: #3b9ac9;
+      --accent-soft: rgba(59, 154, 201, .15);
+      --selection: #185a7d;
+      --selection-ink: #f5f9fc;
+      --selection-secondary: #d4e6f1;
+      --badge: #e5484d;
+      --badge-ink: #fff;
+      --own-fill: #1b5e80;
+      --own-ink: #f2f7fa;
+      --own-link: #bae6fd;
       --green: #49cd9f;
       --green-soft: rgba(47, 190, 140, .14);
       --amber: #f3b853;
@@ -44,18 +44,21 @@
       --panel: #fff;
       --elevated: #e9edf0;
       --hover: rgba(17, 24, 39, .055);
-      --active: rgba(2, 132, 199, .1);
+      --active: var(--accent-soft);
       --border: rgba(17, 24, 39, .085);
       --border-strong: rgba(17, 24, 39, .19);
       --ink: #111827;
       --muted: #485463;
       --quiet: #596571;
-      --accent: #036b9d;
-      --tab-accent: #0284c7;
-      --accent-soft: rgba(2, 132, 199, .1);
-      --own-fill: #cfefff;
-      --own-ink: #0c2d48;
-      --own-link: #075278;
+      --accent: #15628a;
+      --tab-accent: #1a73a0;
+      --accent-soft: rgba(26, 115, 160, .1);
+      --selection: #19678e;
+      --selection-ink: #fff;
+      --selection-secondary: #dceef8;
+      --own-fill: #d8edf8;
+      --own-ink: #102a3c;
+      --own-link: #0f567a;
       --green: #087653;
       --green-soft: rgba(5, 150, 105, .1);
       --amber: #8f5500;
@@ -262,10 +265,10 @@
     }
     .msg-user { display:flex; flex-direction:column; align-items:flex-end; align-self:flex-end; max-width:75%; gap:3px }
     .msg-user-bubble {
-      /* Rich text, quotes and attachments inherit the same ink on both bright send surfaces. */
+      /* Rich text and attachments use the outgoing bubble palette in both themes. */
       --md-link: var(--own-link);
       --md-muted: var(--own-ink);
-      --md-mark: color-mix(in srgb, var(--own-ink) 10%, transparent);
+      --md-mark: color-mix(in srgb, var(--own-ink) 6%, transparent);
       --md-pre: color-mix(in srgb, var(--own-ink) 7%, var(--own-fill));
       --md-rule: color-mix(in srgb, var(--own-ink) 24%, transparent);
       width:fit-content; background:var(--own-fill); color:var(--own-ink);
@@ -683,7 +686,7 @@
     .net-preview.tone-incoming {color:var(--accent)} .net-preview.tone-active {color:var(--green)}
     .net-preview.tone-outgoing {color:var(--amber)} .net-preview.tone-neutral {color:var(--muted)}
     .net-trail {display:grid;flex:none;justify-items:end;gap:4px;color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums}
-    .net-badge {display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:999px;padding:0 4px;background:var(--badge);color:var(--badge-ink);font-size:10px;font-weight:650;line-height:1}
+    .net-badge {display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:999px;padding:0 4px;background:color-mix(in srgb,var(--badge) 90%,black);color:var(--badge-ink);font-size:10px;font-weight:650;line-height:1}
     .net-unread {width:8px;height:8px;border-radius:50%;background:var(--badge)}
     .net-empty {padding:18px 12px;color:var(--muted);font-size:12px}
     .net-address-actions {padding:3px 8px 9px;border-bottom:1px solid var(--border)}
@@ -702,6 +705,7 @@
     #networkPendingCount:empty {display:none}
   </style>
   <link rel="stylesheet" href="/ui/network-detail.css">
+  <link rel="stylesheet" href="/ui/connection-sidebar.css">
 </head>
 <body>
   <aside class="host-restart" id="hostRestartBanner" aria-label="宿主重启建议" hidden>
@@ -775,6 +779,8 @@
 
     <!-- Main Workspace -->
     <main class="workspace" id="workspace"></main>
+    <div id="connectionBackdrop" class="conn-backdrop" aria-hidden="true" hidden></div>
+    <aside id="connectionSidebar" class="conn-sidebar" aria-label="会话连接" hidden></aside>
   </div>
 
   <div class="modal-backdrop" id="overlay"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
