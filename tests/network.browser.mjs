@@ -32,7 +32,7 @@ const human = (seq, sender_id, body, minutes) => ({
   seq, msg_id:"qa-" + seq, sender_type:"human", sender_id, body, state:"delivered", created_at:stamp(minutes),
 });
 
-function fixture(configured = true) {
+function fixture(configured = true, auxiliary = false) {
   let restartPending = configured;
   const channels = [
     channel("draft","bob","active","校对发布清单",23),
@@ -73,6 +73,25 @@ function fixture(configured = true) {
       human(3,"alice","收到，我会按[发布清单](https://example.test/release)复核 `setup`。",49)
     ],
   };
+  if (auxiliary) {
+    channels.push(channel("notes","bob","active","更新说明",33));
+    histories.ch_notes=[human(1,"bob","我们单独在这里跟进更新说明。",33)];
+    const reviewHistory=[
+      "发布前先核对桌面端安装流程。","新目录里可以直接启动服务。",
+      "我们再走一遍首次授权。","初次授权成功，重复授权不会创建第二条绑定。",
+      "邀请码已重新生成，负责人能看到备注。","移动端的邀请按钮也已通过验收。",
+      "下一项是频道里的文件下载。","下载的附件和原始文件大小一致。",
+      "清单里的操作都需要留下回执。","已核对消息序号，重连后可以继续读取。",
+      "状态回写的三个字段都通过了回归。",
+      '请把本次核对的结果记在发布记录里。\n\n```json\n{\n  "delivery": "verified",\n  "attachments": "verified"\n}\n```',
+      "记录已补好，可以安排下一项。","我接下来核对登录与账号切换。",
+      "切号后联系人和连接都刷新了。","之前账号的聊天记录也不会串到这里。",
+      "再检查一下连接归档。","恢复归档后还能回到原会话。",
+      "交付时间定在今天下午。","验收记录已经发给测试组。",
+      "发布清单已同步。","最后一项已经核对完毕。"
+    ];
+    reviewHistory.forEach((body,i)=>histories.ch_draft.push(human(i+4,i%2?"alice":"bob",body,48-i)));
+  }
   const handle = async route => {
     const url = new URL(route.request().url());
     const parts = url.pathname.split("/").filter(Boolean);
@@ -192,7 +211,7 @@ async function checkRow(row) {
     if(await secondary.count())await checkText(secondary.first(),"selected metadata");
   }
 }
-async function inspect(theme, width, configured = true) {
+async function inspect(theme, width, configured = true, auxiliary = false) {
   const context = await browser.newContext({viewport:{width,height:width === 360 ? 800 : 850}, reducedMotion:"reduce",locale:"zh-CN"});
   if (configured) await context.addInitScript(url => {
     const key = "mesh-harness.permanent-peers.v1:" + JSON.stringify([url,"alice"]);
@@ -203,7 +222,7 @@ async function inspect(theme, width, configured = true) {
   page.on("pageerror", e => problems.push(e.message));
   page.on("console", m => {if (m.type() === "error") problems.push(m.text());});
   page.on("response", r => {if (r.status() >= 400) problems.push(r.status() + " " + r.url());});
-  const {handle,append} = fixture(configured);
+  const {handle,append} = fixture(configured,auxiliary);
   await context.route("**/*", async route => {
     const u = new URL(route.request().url());
     if (u.origin !== base) {problems.push("Unexpected external request " + u.origin);return route.abort();}
@@ -219,7 +238,7 @@ async function inspect(theme, width, configured = true) {
   const listAction = (a,id) => page.locator("#networkList").locator(action(a,id));
   const capture = async key => {
     await page.evaluate(() => document.fonts.ready);
-    const overflow = await page.evaluate(() => [document.documentElement,...document.querySelectorAll(".sidebar,.sidebar-body,#workspace,.chat-head,#sessionFloat,#peerConnections,#networkNav,#sendForm,#networkMenu,#connectionSidebar,#connectionLog,#connectionMentions,#connectionSidebar form,.setup-page,.setup-body")]
+    const overflow = await page.evaluate(() => [document.documentElement,...document.querySelectorAll(".sidebar,.sidebar-body,#workspace,.chat-head,.mesh-route,.route-header,.conn-head,.setup-nav,#sessionFloat,#peerConnections,#networkNav,#sendForm,#networkMenu,#connectionSidebar,#connectionLog,#connectionMentions,#connectionSidebar form,.setup-page,.setup-body")]
       .filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
       .map(el => [el.id || el.className || el.tagName,el.scrollWidth,el.clientWidth]));
     assert.deepEqual(overflow,[],theme+" "+width+" "+key+" overflow");
@@ -268,7 +287,7 @@ async function inspect(theme, width, configured = true) {
   const detailsList = panel.locator("#peerConnections");
   const detailChannel = id => detailsList.locator('[data-channel="' + id + '"]');
   const showDetails = () => workspace.getByRole("button",{name:"聊天与连接详情"}).click();
-  const backToDetails = () => panel.getByRole("button",{name:/返回列表/}).click();
+  const backToDetails = () => panel.locator("#connectionTabs [data-tab-details]").click();
   const widths = async () => {
     const [left, main, right] = await Promise.all([page.locator(".sidebar"),workspace,panel].map(el=>el.boundingBox()));
     return {left:left.width, main:main.width, right:right.width};
@@ -331,6 +350,137 @@ async function inspect(theme, width, configured = true) {
     const reset=await widths();
     for (const key of ["left","right"]) assert.ok(Math.abs(reset[key]-defaults[key])<=1,key+" double-click returns to default");
   }
+
+  async function verifyAuxiliary() {
+    const route = (host, to) => host.locator('.route-header [data-route-to="' + to + '"]');
+    const detailTab=panel.locator("#connectionTabs [data-tab-details]");
+    const channelTab=id=>panel.locator('#connectionTabs [data-tab-channel="'+id+'"]');
+    const closeTab=id=>panel.locator('#connectionTabs [data-tab-close="'+id+'"]');
+    const split=workspace.locator("#toggleAux");
+    const chip=panel.locator(".file-tray").getByText("校对草案.md",{exact:true});
+    const draft="清单这边还要确认签字顺序。", notes="这里记录回滚条件。";
+    const assertReading = async () => {
+      const anchor=sideLog.getByText("状态回写的三个字段都通过了回归。",{exact:true});
+      await anchor.waitFor();
+      const logBox=await sideLog.boundingBox(), mark=await anchor.boundingBox();
+      assert.ok(mark && mark.y+mark.height>logBox.y && mark.y<logBox.y+logBox.height,
+        "reading position should stay on item 11");
+    };
+    const loaded=async () => {
+      await sideLog.getByText("最后一项已经核对完毕。",{exact:true}).waitFor({state:"attached"});
+    };
+    const positionReading=async () => {
+      await loaded();
+      await sideLog.getByText("状态回写的三个字段都通过了回归。",{exact:true}).evaluate(el=>{
+        const log=el.closest('[role="log"]');
+        log.scrollTop += el.getBoundingClientRect().top - log.getBoundingClientRect().top - 45;
+      });
+      await assertReading();
+    };
+    await page.locator("#dismissHostRestart").click();
+    await tab("messages").click();
+    await listAction("chat","bob").click();
+    await mainLog.getByText("我已经整理好了，发你看一下。",{exact:true}).waitFor();
+    await workspace.locator(".mesh-route").getByText("bob",{exact:true}).waitFor();
+    await route(workspace,"network").waitFor();
+    await route(workspace,"connections").waitFor();
+    assert.ok(!(await workspace.locator(".chat-head").innerText()).includes("直接连接"));
+    await checkText(route(workspace,"connections"),"direct route activity");
+    await capture("direct-route");
+    await mainInput.fill("这条草稿留在主聊天。");
+    await route(workspace,"connections").click();
+    await detailsList.waitFor();
+    await detailChannel("ch_notes").getByRole("button",{name:"进入查看",exact:true}).click();
+    await sideInput.fill(notes);
+    await detailTab.click();
+    await detailChannel("ch_draft").getByRole("button",{name:"进入查看",exact:true}).click();
+    await panel.locator("#connectionFilter").click();
+    await sideInput.fill(draft);
+    await panel.locator("input[type=file]").setInputFiles({name:"校对草案.md",mimeType:"text/markdown",buffer:Buffer.from("check")});
+    await chip.waitFor();
+    await positionReading();
+    assert.equal(await panel.locator("#connectionTabs [role=tab]").count(),3);
+    const clipped = await panel.locator("#connectionTabs").evaluate(el => {
+      const box=el.getBoundingClientRect();
+      return [...el.querySelectorAll('[role="tab"],[data-tab-close]')].filter(button=>{
+        const r=button.getBoundingClientRect();
+        return r.left < box.left-1 || r.right > box.right+1;
+      }).map(button=>button.title);
+    });
+    assert.deepEqual(clipped, [], "three short tabs should show complete names and close controls");
+    await checkText(channelTab("ch_draft"),"current connection tab");
+    await capture("aux-tabs");
+    await channelTab("ch_draft").press("Home");
+    await detailsList.waitFor();
+    await detailTab.press("ArrowRight");
+    assert.equal(await channelTab("ch_notes").getAttribute("aria-selected"),"true");
+    assert.equal(await sideInput.inputValue(),notes);
+    assert.equal(await chip.count(),0);
+    await channelTab("ch_draft").click();
+    await loaded();
+    assert.equal(await sideInput.inputValue(),draft);
+    await chip.waitFor();
+    assert.equal(await panel.locator("#connectionFilter").getAttribute("aria-pressed"),"true");
+    await assertReading();
+    await panel.locator("#connectionClose").click();
+    await panel.waitFor({state:"hidden"});
+    await split.click();
+    await loaded();
+    assert.equal(await channelTab("ch_draft").getAttribute("aria-selected"),"true");
+    await assertReading();
+    const conversation=await sideInput.elementHandle();
+    await panel.locator("#connectionFull").click();
+    await page.waitForFunction(()=>document.querySelector("#connectionSidebar").dataset.presentation==="full");
+    await panel.locator("#connectionSplit").waitFor();
+    await route(panel,"network").waitFor();
+    await route(panel,"peer").waitFor();
+    assert.equal(await page.locator("#rightSplitter").isVisible(),false);
+    assert.equal(await workspace.locator("#message").isVisible(),false);
+    const fullBox=await panel.boundingBox();
+    assert.ok(fullBox.width>=(width>=1080?width-422:width-1),"Full View fills available width: "+fullBox.width);
+    assert.equal(await sideInput.evaluate((el,original)=>el===original,conversation),true);
+    assert.equal(await sideInput.inputValue(),draft);
+    await chip.waitFor();
+    await assertReading();
+    assert.equal(await panel.locator("#connectionFilter").getAttribute("aria-pressed"),"true");
+    await checkText(route(panel,"peer"),"full view contact breadcrumb");
+    await capture("full-route");
+    await panel.locator("#connectionSplit").click();
+    await page.waitForFunction(()=>document.querySelector("#connectionSidebar").dataset.presentation==="split");
+    assert.equal(await sideInput.evaluate((el,original)=>el===original,conversation),true);
+    assert.equal(await mainInput.inputValue(),"这条草稿留在主聊天。");
+    await assertReading();
+    await conversation.dispose();
+    await panel.locator("#connectionFull").click();
+    await panel.getByRole("button",{name:"更换会话",exact:true}).click();
+    await workspace.locator("#channelForm").waitFor();
+    await route(workspace,"network").waitFor();
+    await route(workspace,"peer").waitFor();
+    await route(workspace,"channel").waitFor();
+    await capture("route-bind");
+    await route(workspace,"channel").click();
+    await panel.locator("#connectionSplit").waitFor();
+    assert.equal(await sideInput.inputValue(),draft);
+    await chip.waitFor();
+    await route(panel,"peer").click();
+    await mainInput.waitFor();
+    assert.equal(await mainInput.inputValue(),"这条草稿留在主聊天。");
+    await split.click();
+    await channelTab("ch_notes").waitFor();
+    await closeTab("ch_notes").click();
+    assert.equal(await channelTab("ch_notes").count(),0);
+    await channelTab("ch_draft").click();
+    assert.equal(await sideInput.inputValue(),draft);
+    await chip.waitFor();
+    await panel.locator("#connectionNew").click();
+    await workspace.locator("#channelForm").waitFor();
+    assert.equal(await workspace.locator("#channelPeer").inputValue(),"bob");
+    await route(workspace,"peer").click();
+    await mainInput.waitFor();
+    await route(workspace,"network").click();
+    await listAction("chat","bob").waitFor();
+  }
+
   try {
     await page.goto(base);
     await tab("external").waitFor();
@@ -338,6 +488,7 @@ async function inspect(theme, width, configured = true) {
     if ((await page.locator("html").getAttribute("data-theme")) !== theme) await page.locator("#themeBtn").click();
     assert.deepEqual(await page.locator(".tab-bar [data-tab]").evaluateAll(els => els.map(e=>e.dataset.tab)), ["external","messages"]);
     assert.equal(await page.locator("#networkNav").isVisible(),false);
+    if (auxiliary) return await verifyAuxiliary();
     if (configured) {
       const banner=page.locator("#hostRestartBanner");
       await banner.getByText(/Codex.+release-notes/).waitFor();
@@ -559,7 +710,7 @@ async function inspect(theme, width, configured = true) {
     await backToDetails();
     await detailsList.waitFor();
     assert.equal(await sideInput.count(),0);
-    await panel.getByRole("button",{name:/新建 Agent 连接/}).click();
+    await panel.locator("#detailNewChannel").click();
     await workspace.locator("#channelForm").waitFor();
     assert.equal(await workspace.locator("#channelPeer").inputValue(),"bob");
     await checkCentered();
@@ -633,7 +784,10 @@ async function inspect(theme, width, configured = true) {
 
 try {
   await mkdir(output,{recursive:true});
-  for (const width of [1280,360]) for (const theme of ["dark","light"]) await inspect(theme,width);
+  for (const width of [1280,360]) for (const theme of ["dark","light"]) {
+    await inspect(theme,width,true,true);
+    await inspect(theme,width);
+  }
   await inspect("dark",1280,false);
   assert.deepEqual(problems,[]);
   console.log("Minimum rendered text contrast by role: "+JSON.stringify(Object.fromEntries([...minima].map(([k,v])=>[k,Number(v.toFixed(2))]))));

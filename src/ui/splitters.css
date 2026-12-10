@@ -33,6 +33,19 @@
   .app:has(> #connectionSidebar[hidden]) > #rightSplitter { display: none }
 }
 
+
+/* A channel takes the workspace in Full View; its live conversation stays mounted. */
+.app:has(> #connectionSidebar[data-presentation="full"]:not([hidden])) > :is(#workspace, #rightSplitter) {
+  display: none;
+}
+.app > #connectionSidebar[data-presentation="full"]:not([hidden]) {
+  position: static; flex: 1 1 0; inline-size: auto; min-inline-size: 0; max-inline-size: none;
+  background: var(--bg); border-inline-start: 0; box-shadow: none;
+}
+.app > #connectionSidebar[data-presentation="full"] :is(.messages, .composer-wrap) {
+  inline-size: 100%; max-inline-size: 900px; margin-inline: auto;
+}
+
 @container mesh-nav (max-width: 268px) {
   .brand-bar { gap: 4px; padding-inline: 7px }
   .brand-title { gap: 3px }

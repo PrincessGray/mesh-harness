@@ -42,7 +42,7 @@ export function floatingSessions(person, accountId, getPair) {
   if (list.length === 1) return rows;
   const incoming = list.filter(c => channelStatus(c,accountId).tone === "incoming").length;
   return '<details class="net-float-disclosure"><summary><i aria-hidden="true" class="state-dot '+(incoming ? "incoming" : channelStatus(list[0],accountId).tone)+'"></i>' +
-    list.length+' 条进行中连接'+(incoming ? '（'+incoming+' 条待你接受）' : '')+'<span class="net-caret" aria-hidden="true">⌄</span></summary><div class="net-float-panel">' +
+    list.length+' 条连接'+(incoming ? '（'+incoming+' 条待你接受）' : '')+'<span class="net-caret" aria-hidden="true">⌄</span></summary><div class="net-float-panel">' +
     rows+'</div></details>';
 }
 
@@ -54,8 +54,7 @@ export function managedSessions(person, accountId, getPair) {
 export function contactDetailsMarkup(peerId) {
   return '<header class="conn-head conn-profile-head"><div class="conn-heading">' +
     '<span class="avatar-circle contact-avatar" aria-hidden="true">' + esc(contactInitial(peerId)) + '</span>' +
-    '<h2 id="connectionTitle" dir="auto">' + esc(peerId) + '</h2></div>' +
-    '<button type="button" id="connectionClose" class="icon-btn" aria-label="关闭联系人详情" title="关闭联系人详情">×</button></header>' +
+    '<h2 id="connectionTitle" dir="auto">' + esc(peerId) + '</h2></div></header>' +
     '<div class="conn-profile-body"><div class="net-actions conn-profile-actions">' +
     '<button type="button" id="contactChat" class="btn btn-primary" data-peer-action="chat">发消息</button>' +
     '<button type="button" id="peerType" class="btn" data-peer-action="permanent" aria-pressed="false">设为长期</button></div>' +

@@ -39,12 +39,13 @@ export function mountSplitters(app) {
   let drag;
 
   function render() {
-    layout = sidebarLayout(width, !panel.hidden, preferred);
+    const split = !panel.hidden && panel.dataset.presentation !== "full";
+    layout = sidebarLayout(width, split, preferred);
     if (!layout) {
       if (drag) stop();
       return;
     }
-    if (drag?.side === "right" && panel.hidden) stop();
+    if (drag?.side === "right" && !split) stop();
     for (const side of sides) {
       app.style.setProperty("--" + side + "-sidebar-width", layout[side] + "px");
       bars[side].setAttribute("aria-valuenow", layout[side]);
@@ -105,7 +106,7 @@ export function mountSplitters(app) {
     width = entry.contentRect.width;
     render();
   }).observe(app);
-  new MutationObserver(render).observe(panel, {attributes: true, attributeFilter: ["hidden"]});
+  new MutationObserver(render).observe(panel, {attributes: true, attributeFilter: ["hidden", "data-presentation"]});
 }
 
 if (typeof document !== "undefined") mountSplitters(document.querySelector(".app"));

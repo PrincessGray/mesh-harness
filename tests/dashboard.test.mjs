@@ -76,7 +76,7 @@ test("dashboard routes serve the packaged UI, its modules and icons", async t =>
     const expected = source.replace("</head>", '<script>window.__BRIDGE_TOKEN__="test";</script>\n</head>');
     assert.equal(await response.text(), expected);
   }
-  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs", "/ui/network-sidebar.mjs", "/ui/network-activity.mjs", "/ui/network-detail.mjs", "/ui/connection-sidebar.mjs", "/ui/agent-visibility.mjs", "/ui/splitters.mjs"]) {
+  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs", "/ui/network-sidebar.mjs", "/ui/network-activity.mjs", "/ui/network-detail.mjs", "/ui/connection-sidebar.mjs", "/ui/agent-visibility.mjs", "/ui/splitters.mjs", "/ui/breadcrumbs.mjs"]) {
     const module = await fetch(base + path);
     assert.equal(module.status, 200, path);
     assert.match(module.headers.get("content-type"), /javascript/);
@@ -194,6 +194,60 @@ test("network search stays visible while Harness keeps its own collapsible filte
   assert.equal($("search").value,"contact");
 });
 
+test("switching to Harness and dragging a binding preserves the peer sidebar until a local thread is opened", async () => {
+  const source = await readFile(new URL("../src/ui/app.mjs", import.meta.url), "utf8");
+  const nodes = new Map();
+  function $(id) {
+    if (!nodes.has(id)) nodes.set(id, {
+      value:"", classList:{add(){}, remove(){}}, querySelector:$, addEventListener(){}, focus(){},
+    });
+    return nodes.get(id);
+  }
+  const peer = {id:"bob", peerId:"bob"};
+  const thread = {harness:"codex", thread_id:"local-thread", title:"Local session"};
+  const panel = {mode:"details", peerId:peer.id, close(){this.mode=null;}};
+  const ctx = vm.createContext({
+    $, document:{querySelector:$}, connectionSidebar:panel, narrowSidebar:{matches:false},
+    view:{kind:"direct", id:peer.id, data:peer}, allContacts:()=>[peer], account:{account_id:"alice"},
+    threads:[thread], tab:"messages", sidebarQueries:{}, filter:"all", sidebarCache:{saveNavigation(){}},
+    paintNavigation(){}, paintNetwork(){}, paintLists(){}, alphabetical:false, names:{codex:"Codex"},
+    directRoutes:()=>({}), sidebarChannelsKey:()=>"local", outboxes:new Map(), composerDrafts:new Map(),
+    historyCache:{read(){}}, keyOf:t=>t.harness+"/"+t.thread_id, encode:encodeURIComponent,
+    esc:String, icon:()=>"", button:()=>"", splitToggle:()=>"", routeHeader:()=>"", bindRouteNavigation(){},
+    on(){}, bindComposer:()=>()=>{}, renderMessages(){}, renderChannelHeader(){}, paintDirectDraft(){},
+    wireConnectionActions(){}, refreshView(){}, notify:assert.fail, activateView:v=>{ctx.view=v;},
+    loadThreads:()=>ctx.rowList("externalList",[thread],"thread",t=>({id:t.thread_id,title:t.title,sub:t.harness,image:""}),""),
+  });
+  const handlers = ["setTab","openSetupPage","suspendNarrowSidebar","bindPicker","sessionName","connectDrop",
+    "resolveDrop","rowList","leaveSetup","selectView"];
+  vm.runInContext('const sessionMime = "application/x-mesh-harness-session";\n' +
+    handlers.map(name=>source.match(new RegExp("^(?:async )?function "+name+"\\([^]*?^}", "m"))[0]).join("\n"),ctx);
+
+  const page = ctx.openSetupPage("channelSetup","新建 Agent 连接","",{peer:peer.id});
+  const selected = ctx.bindPicker(page,$("channelPicker"));
+  await ctx.setTab("external");
+  assert.equal(ctx.view,page);
+  assert.equal(panel.mode,"details");
+
+  const payload = new Map();
+  const event = {target:{closest:()=>({dataset:{index:"0"}})}, preventDefault(){}, dataTransfer:{
+    get types(){return [...payload.keys()];}, setData:(key,value)=>payload.set(key,value), getData:key=>payload.get(key),
+  }};
+  $("externalList").ondragstart(event);
+  $("channelPicker").ondrop(event);
+  assert.equal(selected()?.thread_id,thread.thread_id);
+  assert.equal(ctx.view,page);
+  assert.equal(panel.mode,"details");
+
+  await ctx.leaveSetup(page);
+  assert.equal(ctx.view.kind,"direct");
+  assert.equal(panel.mode,"details");
+  $("externalList").onclick(event);
+  assert.equal(ctx.view.data,thread);
+  assert.equal(ctx.view.kind,"thread");
+  assert.equal(panel.mode,null);
+});
+
 test("contact details keep the current main chat and direct drafts mounted; picking a contact changes the main peer", async () => {
   const source = await readFile(new URL("../src/ui/app.mjs", import.meta.url), "utf8");
   const people = [{id:"bob",peerId:"bob"}, {id:"alice",peerId:"alice"}];
@@ -219,11 +273,12 @@ test("centered actions resume the latest direct chat and the narrow drawer that 
   const panel={mode:"chat",peerId:"bob",channel,
     close(){this.mode=null;events.push("close");},
     open(c){events.push("chat:"+c.channel_id);},
+    setPresentation(mode){events.push("presentation:"+mode);},
     openDetails(p){events.push("details:"+p.id);},
   };
   const ctx=vm.createContext({
     allContacts:()=>[person],channels:[channel],narrowSidebar:{matches:true},connectionSidebar:panel,
-    tab:"messages",selectView:(kind,data)=>{assert.equal(data,person);events.push(kind);},
+    tab:"external",selectView:(kind,data)=>{assert.equal(data,person);events.push(kind);},
     page:{previous:{kind:"direct",id:"bob",data:{id:"stale"}}},
   });
   ctx.view=ctx.page;
@@ -238,5 +293,24 @@ test("centered actions resume the latest direct chat and the narrow drawer that 
   ctx.narrowSidebar.matches=false;
   panel.mode="chat";panel.channel=channel;
   vm.runInContext("suspendNarrowSidebar(page); leaveSetup(page);",ctx);
-  assert.deepEqual(events,["direct"]);
+  assert.deepEqual(events.splice(0),["direct"]);
+  panel.presentation="full";
+  vm.runInContext("suspendNarrowSidebar(page); leaveSetup(page);",ctx);
+  assert.deepEqual(events,["close","direct","chat:ch_one","presentation:full"]);
+});
+
+test("switching a connection between full and split retains the mounted peer and breadcrumb actions return to it", async () => {
+  const source=await readFile(new URL("../src/ui/app.mjs", import.meta.url), "utf8");
+  const events=[], channel={peer_account_id:"bob"};
+  const ctx=vm.createContext({view:{kind:"direct",id:"bob"}, channel,
+    document:{querySelector:()=>({classList:{add(){}}})},
+    connectionSidebar:{close(){events.push("closed");},setPresentation(mode){events.push(mode);}},
+    openPeer:peer=>events.push("peer:"+peer), networkHome:()=>events.push("network"),
+    $:()=>({focus(){events.push("focus");}})});
+  vm.runInContext(source.match(/^function presentConnection\([^]*?^}/m)[0],ctx);
+  vm.runInContext('presentConnection("full",channel);presentConnection("split",channel);presentConnection("peer",channel);',ctx);
+  assert.deepEqual(events.splice(0),["full","split","closed","focus"]);
+  ctx.view={kind:"channelSetup"};
+  vm.runInContext('presentConnection("peer",channel);presentConnection("network",channel);',ctx);
+  assert.deepEqual(events,["closed","peer:bob","network"]);
 });

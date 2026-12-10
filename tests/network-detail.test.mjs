@@ -15,7 +15,7 @@ test("the sidebar contact profile includes the contact and its actions without a
   assert.match(markup, /class="avatar-circle contact-avatar"[^>]*>P</);
   assert.match(markup, /id="connectionTitle"[^>]*>peer &lt;test&gt;</);
   for (const action of ["chat","permanent","new"]) assert.ok(markup.includes('data-peer-action="' + action + '"'));
-  assert.match(markup, /aria-label="关闭联系人详情"/);
+  assert.doesNotMatch(markup, /id="connectionClose"/); // The tab strip owns the collapse control.
   assert.match(markup, /id="peerConnections"/);
   assert.doesNotMatch(markup, /<textarea|id="connectionLog"/);
 });
@@ -32,7 +32,7 @@ test("direct chat only floats live session connections; one is explicit and mult
   const incoming=channel("new","pending",{initiator_id:"bob"}),out=channel("sent","pending");
   const several=floatingSessions(person(live,incoming,out),account,pair);
   assert.match(several,/<details class="net-float-disclosure"><summary>/);
-  assert.match(several,/3 条进行中连接（1 条待你接受）/);
+  assert.match(several,/3 条连接（1 条待你接受）/);
   assert.match(several,/data-action="accept">接受/);
   assert.match(several,/data-action="revoke">拒绝/);
   assert.match(several,/data-action="revoke">撤销/);

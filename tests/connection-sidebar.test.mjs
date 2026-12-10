@@ -81,6 +81,7 @@ test("a malformed full page cannot loop indefinitely", async () => {
 // Only the DOM surfaces used by the sidebar controller; Chrome exercises the actual markup and focus order.
 function sidebarFixture() {
   const nodes = new Map();
+  let accountId = "local";
   const doc = {defaultView:{matchMedia:() => ({matches:false,addEventListener(){}})}, addEventListener(){}, querySelector:() => null};
   function element(selector) {
     if (nodes.has(selector)) return nodes.get(selector);
@@ -97,11 +98,11 @@ function sidebarFixture() {
   const reads = [];
   const controller = mountConnectionSidebar({
     root, backdrop:element("backdrop"), api:async url => {reads.push(url);return {messages:[]};},
-    getAccount:() => ({configured:true,url:"https://test.invalid",account_id:"local"}),
+    getAccount:() => ({configured:true,url:"https://test.invalid",account_id:accountId}),
     pairFor:() => ({mine:"Codex · A",theirs:"Codex · B"}), modeName:() => "问答",
     isPermanent:() => false, renderLog(){},
   });
-  return {controller, root, element, reads};
+  return {controller, root, element, reads, setAccount:id=>{accountId=id;}};
 }
 
 test("details and chat swap in one sidebar and restore each connection's draft independently", async t => {
@@ -119,7 +120,7 @@ test("details and chat swap in one sidebar and restore each connection's draft i
     await controller.open(connection);
     assert.equal(controller.mode,"chat");
     assert.equal(controller.channel, connection);
-    assert.equal(element("#connectionBack").hidden,false);
+    assert.match(element("#connectionTabs").innerHTML,/data-tab-details/);
     assert.equal(element("#connectionMessage").value,"");
     element("#connectionMessage").value = draft;
     controller.openDetails(person);
@@ -133,9 +134,68 @@ test("details and chat swap in one sidebar and restore each connection's draft i
   assert.equal(root.hidden,true);
   assert.equal(controller.mode,null);
   await controller.open({...second,peer_account_id:null});
-  assert.equal(element("#connectionBack").hidden,true);
+  assert.doesNotMatch(element("#connectionTabs").innerHTML,/data-tab-details/);
   assert.equal(element("#connectionMessage").value,"另一条连接的草稿");
   controller.reset();
   await controller.open(second);
   assert.equal(element("#connectionMessage").value,"");
+});
+
+test("connection tabs stay scoped to the contact across collapse, closing a tab and switching accounts", async t => {
+  const {controller, root, element, setAccount} = sidebarFixture();
+  t.after(() => controller.reset());
+  const first = channel("active"), other = {...first,channel_id:"ch_other",note:"另一项协作"};
+  const person = {peerId:"bob",connections:[first,other]};
+  controller.openDetails(person);
+  await controller.open(first);
+  element("#connectionMessage").value = "第一份草稿";
+  const upload = element("input[type=file]");
+  upload.files = [{name:"notes.txt",size:5,lastModified:1}]; upload.onchange();
+  await controller.open(other);
+  assert.match(element("#connectionTabs").innerHTML,/data-tab-details/);
+  assert.match(element("#connectionTabs").innerHTML,/data-tab-channel="ch_session"/);
+  assert.match(element("#connectionTabs").innerHTML,/data-tab-channel="ch_other"/);
+  controller.close();
+  await controller.reopen(person);
+  assert.equal(controller.channel.channel_id,other.channel_id);
+  await controller.closeTab(other.channel_id);
+  assert.equal(controller.channel.channel_id,first.channel_id);
+  assert.equal(element("#connectionMessage").value,"第一份草稿");
+  assert.match(element(".file-tray").innerHTML,/notes\.txt/);
+  assert.doesNotMatch(element("#connectionTabs").innerHTML,/ch_other/);
+  controller.syncTabs([other]);
+  assert.equal(controller.mode,"details");
+  assert.doesNotMatch(element("#connectionTabs").innerHTML,/ch_session/);
+  controller.close();
+  setAccount("another-account");
+  await controller.reopen(person);
+  assert.equal(root.dataset.mode,"details");
+  await controller.open(first);
+  assert.equal(element("#connectionMessage").value,"");
+  assert.doesNotMatch(element(".file-tray").innerHTML || "",/notes\.txt/);
+});
+
+test("Full View and Split View reuse the mounted conversation, its reading anchor and pending attachment", async t => {
+  const {controller, root, element} = sidebarFixture();
+  t.after(() => controller.reset());
+  await controller.open(channel("active"));
+  const message = element("#connectionMessage"), log = element("#connectionLog");
+  message.value = "保留草稿";
+  const upload = element("input[type=file]");
+  upload.files = [{name:"receipt.md",size:8,lastModified:1}]; upload.onchange();
+  Object.assign(log,{clientHeight:200,scrollHeight:800,scrollTop:170,getBoundingClientRect:()=>({top:0})});
+  log.children = Array.from({length:8}, (_,i)=>({getBoundingClientRect(){
+    const height = root.dataset.presentation === "full" ? 75 : 100;
+    return {top:i*height-log.scrollTop,bottom:(i+1)*height-log.scrollTop};
+  }}));
+  for (const [mode,position] of [["full",145],["split",170]]) {
+    controller.setPresentation(mode);
+    assert.equal(controller.presentation,mode);
+    assert.equal(root.dataset.presentation,mode);
+    assert.equal(element("#connectionMessage"),message);
+    assert.equal(element("#connectionLog"),log);
+    assert.equal(message.value,"保留草稿");
+    assert.equal(log.scrollTop,position);
+    assert.match(element(".file-tray").innerHTML,/receipt\.md/);
+  }
 });

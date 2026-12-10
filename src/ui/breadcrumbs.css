@@ -1,0 +1,75 @@
+/* Keep navigation and controls usable as either side panel takes more space. */
+.route-header {
+  min-inline-size:0; max-inline-size:100%; display:flex; align-items:center;
+  flex-wrap:wrap; gap:5px 12px; line-height:1.4;
+}
+.mesh-route, .mesh-route ol, .mesh-route li, .route-label, .route-meta { min-inline-size:0; max-inline-size:100% }
+.mesh-route ol {
+  display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px;
+  list-style:none; margin:0; padding:0;
+}
+.mesh-route li { display:inline-flex; align-items:center; gap:6px }
+.mesh-route li + li::before {
+  content:""; flex:none; inline-size:1px; block-size:11px;
+  background:var(--quiet); opacity:.7; transform:rotate(20deg);
+}
+.route-step {
+  display:inline-flex; align-items:center; gap:6px; min-inline-size:0;
+  padding:3px 2px; box-sizing:border-box; border:1px solid transparent;
+  border-radius:6px; color:var(--ink); background:transparent;
+  font:inherit; font-size:13px; font-weight:550; text-align:start; line-height:1.4;
+}
+button.route-step, button.route-pill { cursor:pointer }
+.route-step .route-label, .route-note, .route-info { white-space:normal; overflow-wrap:anywhere }
+.route-step.route-network { color:var(--muted); font-size:12px }
+.route-peer, .route-group {
+  border-color:var(--border); background:var(--elevated); padding:3px 8px 3px 4px;
+}
+.route-step[aria-current="page"] { font-weight:650 }
+.route-step .state-dot, .route-pill .state-dot { flex:none }
+.route-initial {
+  display:inline-grid; place-items:center; flex:none; inline-size:21px; block-size:21px;
+  border-radius:5px; color:var(--accent); background:var(--accent-soft);
+  font-weight:650; font-size:12px; line-height:1;
+}
+.route-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; color:var(--muted); font-size:12px }
+.route-pill {
+  display:inline-flex; gap:5px; align-items:center; max-inline-size:100%;
+  box-sizing:border-box; padding:2px 7px; border-radius:20px; border:1px solid var(--border);
+  background:var(--panel); color:var(--muted); font:inherit; font-size:11.5px; line-height:1.45;
+}
+.route-pill.route-activity { background:var(--accent-soft); color:var(--ink); border-color:transparent }
+button.route-step:hover, button.route-pill:hover { background:var(--hover); color:var(--ink) }
+button.route-step:hover .route-label, button.route-step:focus-visible .route-label { text-decoration:underline; text-underline-offset:3px }
+.route-split {
+  flex:none; display:inline-flex; justify-content:center; align-items:center; gap:5px;
+  min-inline-size:30px; min-block-size:30px; padding:3px 6px; border:1px solid transparent;
+  border-radius:7px; background:transparent; color:var(--muted); cursor:pointer;
+  font:inherit; font-size:12px; font-weight:550;
+}
+.route-split svg { inline-size:17px; block-size:17px; flex:none }
+.route-split:hover { color:var(--ink); background:var(--hover) }
+.route-split[aria-expanded="true"] { color:var(--accent); border-color:var(--border-strong); background:var(--accent-soft) }
+:is(.route-step,.route-pill,.route-split):focus-visible { outline:2px solid var(--accent); outline-offset:1px }
+
+#workspace .chat-head.mesh-route-head {
+  height:auto; min-block-size:54px; flex-wrap:wrap; gap:6px 12px;
+  padding-block:8px; padding-inline:clamp(10px, 1.5vw, 20px);
+}
+#workspace .chat-head.mesh-route-head .chat-head-left { flex:1 1 15rem; min-inline-size:0; max-inline-size:100%; gap:6px }
+#workspace .chat-head.mesh-route-head .actions { margin-inline-start:auto; flex:0 1 auto; min-inline-size:0 }
+.setup-nav:has(.mesh-route) {
+  flex:none; height:auto; min-block-size:48px; align-items:center; gap:6px;
+  padding-block:6px;
+}
+#chatRoute, #setupRoute { min-inline-size:0; max-inline-size:100%; flex:1 1 auto }
+@media(max-width:720px) {
+  #workspace .chat-head.mesh-route-head .chat-head-left { flex-basis:11.5rem }
+  .mesh-route li, .mesh-route ol { column-gap:4px }
+  .route-header { gap:4px 7px }
+}
+@media (forced-colors:active) {
+  .mesh-route li + li::before { border-inline-start:1px solid CanvasText }
+  .route-step[aria-current="page"] { text-decoration:underline }
+  .route-split[aria-expanded="true"], .route-step.route-peer, .route-step.route-group { border-color:ButtonText }
+}

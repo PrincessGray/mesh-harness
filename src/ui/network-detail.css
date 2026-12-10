@@ -70,12 +70,6 @@
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px;
 }
 .conn-profile-body #peerConnections .empty-note { margin: 0; padding: 16px 12px; }
-.conn-head #connectionBack {
-  grid-column: 1; grid-row: 1; justify-self: start; min-height: 28px; padding: 2px 5px;
-  border-color: transparent; background: transparent; color: var(--muted);
-}
-.conn-head #connectionBack:hover { color: var(--ink); background: var(--hover); }
-.conn-head:has(#connectionBack:not([hidden])) .conn-heading { grid-column: 1 / -1; grid-row: 2; }
 
 @media(max-width:480px) {
   #peerConnections .net-connection,#networkInvitations .net-connection { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:13px 12px }
