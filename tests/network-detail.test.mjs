@@ -39,6 +39,57 @@ test("direct chat only floats live session connections; one is explicit and mult
   assert.deepEqual(sessionConnections(person(live,out,incoming),account).map(c=>c.channel_id),["new","live","sent"]);
 });
 
+function visibleText(markup) {
+  return markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+const bindingCases = [
+  {id:"blank", note:"  ", mode:"task", modeLabel:"任务", mine:"Antigravity · AI Native Work Reporting Platform Design", theirs:"对方未绑定"},
+  {id:"named", note:"  校对发布清单  ", mode:"cowork", modeLabel:"协作", mine:"DeepSeek · 设计稿", theirs:"Codex · 查找 A2A 测试对话"},
+];
+const bindingChannels = bindingCases.map(c => channel(c.id, "active", {note:c.note, channel_mode:c.mode}));
+const getBinding = c => bindingCases.find(row => row.id === c.channel_id);
+
+function assertExpandedBinding(card, {mine, theirs, note, modeLabel}) {
+  const text = visibleText(card);
+  for (const value of [mine, theirs, modeLabel, note.trim()].filter(Boolean)) {
+    assert.equal(text.split(value).length - 1, 1, "expected one visible " + value);
+  }
+  const mineRow = card.search(/<[^>]+class="[^"]*\bnet-binding-mine\b[^"]*"/);
+  const peerRow = card.search(/<[^>]+class="[^"]*\bnet-binding-theirs\b[^"]*"/);
+  assert.ok(mineRow >= 0 && peerRow > mineRow, "local and peer bindings have separate, ordered rows");
+  assert.equal(visibleText(card.slice(mineRow, peerRow)), mine);
+  assert.ok(visibleText(card.slice(peerRow)).startsWith("⇄ " + theirs));
+  const open = card.match(/<button\b[^>]*data-action="open"[^>]*>([\s\S]*?)<\/button>/);
+  assert.ok(open, "the title or binding pair is a keyboard-accessible open button");
+  assert.equal(visibleText(open[1]), note.trim() || mine + " ⇄ " + theirs);
+}
+
+test("managed cards show each binding once and open via the note or the two-row binding pair", () => {
+  for (const c of bindingChannels) {
+    assertExpandedBinding(managedSessions(person(c), account, getBinding), getBinding(c));
+  }
+});
+
+test("a single floating connection stays compact and expanded floating cards show separate bindings", () => {
+  for (const c of bindingChannels) {
+    const row = getBinding(c);
+    const single = floatingSessions(person(c), account, getBinding);
+    assert.doesNotMatch(single, /<details\b/);
+    const text = visibleText(single);
+    for (const label of row.note.trim() ? [row.note.trim()] : [row.mine, row.theirs]) {
+      assert.equal(text.split(label).length - 1, 1);
+    }
+  }
+  const expanded = floatingSessions(person(...bindingChannels), account, getBinding);
+  assert.match(expanded, /class="net-float-panel"/);
+  const cards = [...expanded.matchAll(/<article\b[^>]*data-channel="([^"]+)"[^>]*>[\s\S]*?<\/article>/g)];
+  assert.equal(cards.length, bindingCases.length);
+  for (const [card, id] of cards) {
+    assertExpandedBinding(card, getBinding({channel_id:id}));
+  }
+});
+
 test("the contact detail retains binding, ended connection reactivation and archive management",()=>{
   const one=channel("one","active",{my_threads_count:1}), two=channel("two","revoked");
   const hidden=channel("hidden","expired"), direct=channel("human","active",{channel_kind:"direct"});

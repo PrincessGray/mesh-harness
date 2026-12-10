@@ -105,6 +105,19 @@ function sidebarFixture() {
   return {controller, root, element, reads, setAccount:id=>{accountId=id;}};
 }
 
+test("an open connection shows separate binding rows and preserves its complete tooltip", async t => {
+  const {controller, element} = sidebarFixture();
+  t.after(() => controller.reset());
+  await controller.open(channel("active"));
+  const subtitle = element(".conn-subtitle");
+  assert.equal(subtitle.title, "Codex · A ⇄ Codex · B");
+  const [mineRow, peerRow] = subtitle.innerHTML.split(/(?=<[^>]+class="[^"]*\bnet-binding-theirs\b[^"]*")/);
+  assert.match(mineRow, /class="[^"]*\bnet-binding-mine\b/);
+  assert.doesNotMatch(mineRow.replace(/<[^>]+>/g, ""), /⇄|Codex · B/);
+  assert.match(mineRow.replace(/<[^>]+>/g, ""), /Codex · A/);
+  assert.equal(peerRow.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), "⇄ Codex · B");
+});
+
 test("details and chat swap in one sidebar and restore each connection's draft independently", async t => {
   const {controller,root,element,reads} = sidebarFixture();
   t.after(() => controller.reset());

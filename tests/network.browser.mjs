@@ -17,6 +17,8 @@ const stamp = minutes => new Date(Date.now() - minutes * 60000).toISOString();
 const thread = {harness:"codex", thread_id:"qa-local", title:"发布前检查", updated_at:stamp(12)};
 const alternate = {harness:"deepseek",thread_id:"qa-review",title:"发行复核"};
 const remote = {harness:"antigravity", thread_id:"qa-remote", title:"界面走查"};
+const longThread = {harness:"antigravity", thread_id:"qa-platform", title:"AI Native Work Reporting Platform Design"};
+const lookupThread = {harness:"codex", thread_id:"qa-lookup", title:"查找 A2A 测试对话"};
 const channel = (id, peer, status, note, minutes, initiator = "alice", kind = "session") => ({
   channel_id:"ch_" + id, channel_kind:kind, status, note, channel_mode:"chat",
   peer_account_id:peer, initiator_id:initiator, peer_id:initiator === "alice" ? peer : "alice",
@@ -36,7 +38,8 @@ function fixture(configured = true, auxiliary = false) {
   let restartPending = configured;
   const channels = [
     channel("draft","bob","active","校对发布清单",23),
-    channel("invite","bob","pending","新版本联调",18,"bob"),
+    {...channel("invite","bob","pending",auxiliary ? "  " : "新版本联调",18,"bob"),
+      peer_threads_count:auxiliary ? 0 : 1},
     channel("archive","bob","closed","已交付的原型",500),
     channel("single","kevin","active","检查首次安装流程",12),
     channel("ended","luna","expired","上期访谈",1440),
@@ -132,6 +135,10 @@ function fixture(configured = true, auxiliary = false) {
         bindings.set(parts[2], route.request().postDataJSON().threads);
         return send(channels.find(c => c.channel_id===parts[2]));
       }
+      if (auxiliary && parts[2] === "ch_invite")
+        return send({my_threads:[longThread],threads:[]});
+      if (auxiliary && parts[2] === "ch_draft")
+        return send({my_threads:bindings.get(parts[2]) || [thread],threads:[lookupThread]});
       return send({my_threads:bindings.get(parts[2]) || [thread],threads:[remote]});
     }
     if (url.pathname === "/api/send") {
@@ -351,6 +358,28 @@ async function inspect(theme, width, configured = true, auxiliary = false) {
     for (const key of ["left","right"]) assert.ok(Math.abs(reset[key]-defaults[key])<=1,key+" double-click returns to default");
   }
 
+  async function checkBindingRows(host, mine, theirs) {
+    for (const [selector, text] of [[".net-binding-mine", mine], [".net-binding-theirs", theirs]]) {
+      const row = host.locator(selector);
+      await row.filter({hasText:text}).waitFor();
+      const visibleText = (await host.innerText()).replace(/\s+/g, " ");
+      assert.equal(visibleText.split(text).length - 1, 1, "binding displayed once: " + text);
+      const fits = await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+      assert.ok(fits, "binding text fits its row: " + text);
+    }
+    const mineBox = await host.locator(".net-binding-mine").boundingBox();
+    const theirBox = await host.locator(".net-binding-theirs").boundingBox();
+    assert.ok(theirBox.y >= mineBox.y + mineBox.height - 1, "peer binding starts on its own row");
+    assert.match(await host.locator(".net-binding-theirs").innerText(), /⇄/);
+  }
+
+  async function checkCardList(list) {
+    await checkBindingRows(list.locator('[data-channel="ch_invite"]'), "Antigravity · " + longThread.title, "对方未绑定");
+    const named = list.locator('[data-channel="ch_draft"]');
+    await named.getByRole("button", {name:"校对发布清单", exact:true}).waitFor();
+    await checkBindingRows(named, "Codex · " + thread.title, "Codex · " + lookupThread.title);
+  }
+
   async function verifyAuxiliary() {
     const route = (host, to) => host.locator('.route-header [data-route-to="' + to + '"]');
     const detailTab=panel.locator("#connectionTabs [data-tab-details]");
@@ -388,7 +417,22 @@ async function inspect(theme, width, configured = true, auxiliary = false) {
     await checkText(route(workspace,"connections"),"direct route activity");
     await capture("direct-route");
     await mainInput.fill("这条草稿留在主聊天。");
+    const floating = workspace.locator("#sessionFloat");
+    await floating.locator("summary").click();
+    await checkCardList(floating.locator(".net-float-panel"));
+    await capture("bindings-floating");
+    await floating.locator("summary").click();
     await route(workspace,"connections").click();
+    await detailsList.waitFor();
+    await checkCardList(detailsList);
+    await capture("bindings-details");
+    await detailChannel("ch_invite").locator('[data-action="open"]').press("Enter");
+    const subtitle = panel.locator("#connectionPanelSubtitle");
+    await checkBindingRows(subtitle, "Antigravity · " + longThread.title, "对方未绑定");
+    const titles = await subtitle.evaluate(el => [el, ...el.querySelectorAll("[title]")].map(node => node.title));
+    assert.ok(titles.some(title => title.includes(longThread.title)), "full binding title is available on hover");
+    await capture("bindings-header");
+    await closeTab("ch_invite").click();
     await detailsList.waitFor();
     await detailChannel("ch_notes").getByRole("button",{name:"进入查看",exact:true}).click();
     await sideInput.fill(notes);

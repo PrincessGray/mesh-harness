@@ -4,7 +4,7 @@ import {
 } from "./connections.mjs";
 import {attachFiles, bindComposer, encodeFiles} from "./channel-tools.mjs";
 import {escapeHtml as esc} from "./markdown.mjs";
-import {contactDetailsMarkup, managedSessions} from "./network-detail.mjs";
+import {bindingRows, contactDetailsMarkup, managedSessions} from "./network-detail.mjs";
 import {bindRouteNavigation, routeHeader, splitToggle} from "./breadcrumbs.mjs";
 
 export function connectionControls(channel, accountId) {
@@ -353,9 +353,9 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     dot.className = "state-dot " + controls.status.tone;
     dot.title = controls.status.label;
     const sub = find(".conn-subtitle");
-    const bindings = pair.mine + " ⇄ " + pair.theirs;
-    replaceMarkup(sub, '<span class="conn-context-status">' + esc(controls.status.label + " · " + modeName(channel)) + '</span> <span class="conn-bindings">' + esc(bindings) + "</span>");
-    sub.title = bindings;
+    replaceMarkup(sub, '<span class="conn-context-status">' + esc(controls.status.label + " · " + modeName(channel)) +
+      '</span><span class="conn-bindings net-binding-pair">' + bindingRows(pair) + '</span>');
+    sub.title = pair.mine + " ⇄ " + pair.theirs;
     const manage = [];
     if (controls.canEnd) manage.push(actionButton("end","结束连接"));
     if (controls.canReactivate) manage.push(actionButton("reactivate","重新激活"));

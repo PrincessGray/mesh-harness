@@ -14,11 +14,16 @@ function action(name, label, primary = false) {
   return '<button type="button" class="btn' + (primary ? ' btn-primary' : '') + '" data-action="' + name + '">' + label + '</button>';
 }
 
-function channelLine(channel, accountId, getPair, management) {
+export function bindingRows({mine, theirs}) {
+  return '<span class="net-binding-mine">' + esc(mine) + '</span>' +
+    '<span class="net-binding-theirs"><span aria-hidden="true">⇄</span> <span>' + esc(theirs) + '</span></span>';
+}
+
+function channelLine(channel, accountId, getPair, layout) {
   const status = channelStatus(channel, accountId);
   const pair = getPair(channel);
-  const binding = pair.mine + " ⇄ " + pair.theirs;
-  const title = channel.note?.trim() || binding;
+  const note = channel.note?.trim();
+  const management = layout === "managed";
   const mode = modes[channel.channel_mode] || "问答";
   const controls = [];
   if (status.tone === "incoming") controls.push(action("accept","接受",true), action("revoke","拒绝"));
@@ -28,18 +33,26 @@ function channelLine(channel, accountId, getPair, management) {
   if (management && status.tone === "neutral" && ["expired","closed","revoked"].includes(channelState(channel))) {
     controls.push(action("reactivate","重新激活"),action("archive","归档"));
   }
-  const shortBinding = pair.mine.split(" · ")[0] + " ⇄ " + pair.theirs.split(" · ")[0];
-  const details = management ? mode + " · " + binding : channel.note ? mode + " · " + shortBinding : mode;
+  const shownPair = layout === "compact" && note
+    ? {mine:pair.mine.split(" · ")[0], theirs:pair.theirs.split(" · ")[0]} : pair;
+  const rows = bindingRows(shownPair);
+  const tooltip = layout === "compact" ? ' title="' + esc(pair.mine + " ⇄ " + pair.theirs) + '"' : '';
+  const bindings = note
+    ? '<span class="net-binding-pair"' + tooltip + '>' + rows + '</span>'
+    : '<button type="button" class="net-binding-pair net-binding-open" data-action="open"' + tooltip + '>' + rows + '</button>';
+  const heading = note
+    ? '<button type="button" class="net-channel-title" data-action="open">' + esc(note) + '</button>' : '';
   return '<article class="net-connection" data-channel="'+esc(channel.channel_id)+'"><div class="net-connection-copy">' +
-    '<span class="net-connection-title"><i aria-hidden="true" class="state-dot '+esc(status.tone)+'"></i><span class="channel-status '+esc(status.tone)+'">'+esc(status.label)+'</span>' +
-    '<button class="net-channel-title" type="button" data-action="open" title="'+esc(binding)+'">'+esc(title)+'</button></span><small>'+esc(details)+'</small></div><div class="net-actions">'+controls.join("")+'</div></article>';
+    '<span class="net-connection-title"><span class="net-connection-meta"><i aria-hidden="true" class="state-dot '+esc(status.tone)+'"></i>' +
+    '<span class="channel-status '+esc(status.tone)+'">'+esc(status.label)+'</span> · '+esc(mode)+'</span>'+heading+'</span>' +
+    bindings+'</div><div class="net-actions">'+controls.join("")+'</div></article>';
 }
 
 export function floatingSessions(person, accountId, getPair) {
   const list = sessionConnections(person,accountId).filter(c => ["active","pending"].includes(channelState(c)));
   if (!list.length) return "";
-  const rows = list.map(c => channelLine(c,accountId,getPair,false)).join("");
-  if (list.length === 1) return rows;
+  if (list.length === 1) return channelLine(list[0],accountId,getPair,"compact");
+  const rows = list.map(c => channelLine(c,accountId,getPair,"expanded")).join("");
   const incoming = list.filter(c => channelStatus(c,accountId).tone === "incoming").length;
   return '<details class="net-float-disclosure"><summary><i aria-hidden="true" class="state-dot '+(incoming ? "incoming" : channelStatus(list[0],accountId).tone)+'"></i>' +
     list.length+' 条连接'+(incoming ? '（'+incoming+' 条待你接受）' : '')+'<span class="net-caret" aria-hidden="true">⌄</span></summary><div class="net-float-panel">' +
@@ -48,7 +61,7 @@ export function floatingSessions(person, accountId, getPair) {
 
 export function managedSessions(person, accountId, getPair) {
   const list = sessionConnections(person,accountId);
-  return list.length ? list.map(c=>channelLine(c,accountId,getPair,true)).join("") : '<p class="empty-note">暂无会话连接</p>';
+  return list.length ? list.map(c=>channelLine(c,accountId,getPair,"managed")).join("") : '<p class="empty-note">暂无会话连接</p>';
 }
 
 export function contactDetailsMarkup(peerId) {
