@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { floatingSessions, managedSessions, pendingInvitations, pendingListHtml, sessionConnections } from "../src/ui/network-detail.mjs";
+import { contactDetailsMarkup, floatingSessions, managedSessions, pendingInvitations, pendingListHtml, sessionConnections } from "../src/ui/network-detail.mjs";
 import { contactDirectory } from "../src/ui/connections.mjs";
 
 const account = "alice";
@@ -9,6 +9,16 @@ const channel = (channel_id, status, extra = {}) => ({
 });
 const pair = () => ({mine:"Codex · 示例",theirs:"Antigravity · 讨论"});
 const person = (...connections) => ({connections});
+
+test("the sidebar contact profile includes the contact and its actions without a chat composer", () => {
+  const markup = contactDetailsMarkup("peer <test>");
+  assert.match(markup, /class="avatar-circle contact-avatar"[^>]*>P</);
+  assert.match(markup, /id="connectionTitle"[^>]*>peer &lt;test&gt;</);
+  for (const action of ["chat","permanent","new"]) assert.ok(markup.includes('data-peer-action="' + action + '"'));
+  assert.match(markup, /aria-label="关闭联系人详情"/);
+  assert.match(markup, /id="peerConnections"/);
+  assert.doesNotMatch(markup, /<textarea|id="connectionLog"/);
+});
 
 test("direct chat only floats live session connections; one is explicit and multiple collapse",()=>{
   const ended=channel("old","closed"), human=channel("human","active",{channel_kind:"direct"});

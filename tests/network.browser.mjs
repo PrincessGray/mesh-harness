@@ -100,6 +100,13 @@ function fixture(configured = true) {
     if (url.pathname === "/api/groups") return send({rooms:configured ? rooms : rooms.filter(r => r.scope === "local")});
     if (parts[1] === "groups") return send(parts[3] === "messages" ?
       {messages:groupMessages.filter(m=>m.seq>Number(url.searchParams.get("after") || 0))} : rooms.find(r => r.room_id === parts[2]));
+    if (url.pathname === "/api/channels" && route.request().method()==="POST") {
+      const {peer_account_id,note,channel_mode,threads}=route.request().postDataJSON();
+      const row={...channel("new",peer_account_id,"pending",note,0),channel_mode,my_threads_count:threads.length};
+      channels.push(row);
+      bindings.set(row.channel_id,threads);
+      return send(row);
+    }
     if (url.pathname === "/api/channels") return send({channels});
     if (parts[1] === "channels" && parts[3] === "threads") {
       if (route.request().method() === "PUT") {
@@ -249,10 +256,80 @@ async function inspect(theme, width, configured = true) {
     assert.ok(Math.abs((box.x+box.width/2)-(main.x+main.width/2))<12,"setup page is off center");
   }
   async function backToSidebar() {
+    if (await panel.getAttribute("aria-modal") === "true") {
+      await panel.locator("#connectionClose").click();
+      await panel.waitFor({state:"hidden"});
+    }
     if (await page.locator("#networkNav").isVisible()) return;
     const back = page.getByRole("button",{name:/返回列表|侧栏/}).filter({visible:true}).first();
     await back.click();
     await page.locator("#networkNav").waitFor();
+  }
+  const detailsList = panel.locator("#peerConnections");
+  const detailChannel = id => detailsList.locator('[data-channel="' + id + '"]');
+  const showDetails = () => workspace.getByRole("button",{name:"聊天与连接详情"}).click();
+  const backToDetails = () => panel.getByRole("button",{name:/返回列表/}).click();
+  const widths = async () => {
+    const [left, main, right] = await Promise.all([page.locator(".sidebar"),workspace,panel].map(el=>el.boundingBox()));
+    return {left:left.width, main:main.width, right:right.width};
+  };
+  async function dragDivider(divider, dx) {
+    const box=await divider.boundingBox();
+    assert.ok(box && box.width>=6 && box.width<=10, "splitter has a usable but discreet hit target");
+    const x=box.x+box.width/2, y=box.y+box.height/2;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y,{steps:8});
+    await page.mouse.up();
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+  }
+  async function verifyResizing() {
+    const left=page.locator("#leftSplitter"), right=page.locator("#rightSplitter");
+    if (width<1080) {
+      assert.equal(await left.isVisible(),false);
+      assert.equal(await right.isVisible(),false);
+      assert.equal(await panel.getAttribute("aria-modal"),"true");
+      assert.equal(await workspace.evaluate(el=>el.inert),true);
+      return;
+    }
+    for(const divider of [left,right]) {
+      assert.equal(await divider.getAttribute("role"),"separator");
+      assert.equal(await divider.getAttribute("aria-orientation"),"vertical");
+    }
+    await left.waitFor();
+    await right.waitFor();
+    const defaults=await widths();
+    await dragDivider(left,42);
+    await dragDivider(right,-60);
+    const adjusted=await widths();
+    assert.ok(adjusted.left >= defaults.left+38 && adjusted.right >= defaults.right+56);
+    assert.ok(adjusted.main>=340);
+    await capture("splitters-adjusted");
+    await page.reload();
+    await listAction("person","bob").click();
+    await detailsList.waitFor();
+    const restored=await widths();
+    for (const key of ["left","right"]) assert.ok(Math.abs(restored[key]-adjusted[key])<=1, key+" width must survive refresh");
+    await left.focus();
+    await page.keyboard.press("ArrowRight");
+    assert.ok((await widths()).left>restored.left,"keyboard moves the left edge");
+    await right.focus();
+    await page.keyboard.press("ArrowLeft");
+    assert.ok((await widths()).right>restored.right,"keyboard moves the right edge");
+    await page.setViewportSize({width:1080,height:850});
+    await page.waitForFunction(()=>document.querySelector("#workspace").getBoundingClientRect().width>=340);
+    await dragDivider(right,-180);
+    const clamped=await widths();
+    assert.ok(clamped.main>=340 && clamped.right<=1080*.55+1 && clamped.right>=320);
+    await dragDivider(left,220);
+    const crowded=await widths();
+    assert.ok(crowded.main>=340 && crowded.left<=420 && crowded.left>=220 && crowded.right>=320);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await page.setViewportSize({width,height:850});
+    await left.dblclick();
+    await right.dblclick();
+    const reset=await widths();
+    for (const key of ["left","right"]) assert.ok(Math.abs(reset[key]-defaults[key])<=1,key+" double-click returns to default");
   }
   try {
     await page.goto(base);
@@ -458,17 +535,43 @@ async function inspect(theme, width, configured = true) {
       await workspace.locator("#groupSettings").waitFor();
       await listAction("chat","bob").click();
     }
-    await page.locator("#peerDetails").click();
-    await page.locator("#peerConnections").waitFor();
-    await page.locator('#peerConnections [data-action="archive"]').waitFor();
-    await checkCentered();
+    await showDetails();
+    await detailsList.waitFor();
+    assert.equal(await panel.getAttribute("data-mode"),"details");
+    assert.deepEqual(await detailsList.locator("[data-channel]").evaluateAll(nodes=>nodes.map(el=>el.dataset.channel)),["ch_invite","ch_draft","ch_archive"]);
+    await detailChannel("ch_archive").getByRole("button",{name:"归档",exact:true}).waitFor();
+    assert.equal(await workspace.locator("#peerConnections").count(),0);
+    await mainLog.getByText("我已经整理好了，发你看一下。",{exact:true}).waitFor({state:"attached"});
     await capture("details");
-    await workspace.locator("#detailNewChannel").click();
+    await panel.getByRole("button",{name:"设为长期",exact:true}).click();
+    await panel.getByRole("button",{name:"取消长期",exact:true}).click();
+    await panel.getByRole("button",{name:"设为长期",exact:true}).waitFor();
+    await panel.getByRole("button",{name:"发消息",exact:true}).click();
+    await panel.waitFor({state:"hidden"});
+    await mainInput.waitFor();
+    assert.equal(await mainInput.evaluate(el=>el===document.activeElement),true);
+    await showDetails();
+    await detailChannel("ch_draft").getByRole("button",{name:"进入查看",exact:true}).click();
+    await sideLog.getByText("先对一下交付范围。",{exact:true}).waitFor();
+    assert.equal(await panel.getAttribute("data-mode"),"chat");
+    assert.equal(await sideInput.inputValue(),"会话连接的未发草稿");
+    await capture("details-to-chat");
+    await backToDetails();
+    await detailsList.waitFor();
+    assert.equal(await sideInput.count(),0);
+    await panel.getByRole("button",{name:/新建 Agent 连接/}).click();
     await workspace.locator("#channelForm").waitFor();
     assert.equal(await workspace.locator("#channelPeer").inputValue(),"bob");
     await checkCentered();
     await capture("new-connection-centered");
-    await workspace.locator("#exitSetup").click();
+    if (width<1080) assert.equal(await workspace.evaluate(el=>el.inert),false);
+    await workspace.locator("#collaborationNote").fill("新联调窗口");
+    const created=page.waitForRequest(req=>req.method()==="POST" && new URL(req.url()).pathname==="/api/channels");
+    await workspace.locator("#saveChannel").click();
+    assert.equal((await created).postDataJSON().peer_account_id,"bob");
+    await mainLog.getByText("我已经整理好了，发你看一下。",{exact:true}).waitFor({state:"attached"});
+    await detailChannel("ch_new").getByText("新联调窗口",{exact:true}).waitFor();
+    await panel.locator("#connectionClose").click();
     await backToSidebar();
     await listAction("chat","luna").click();
     assert.equal(await page.locator("#sessionFloat").isVisible(),false);
@@ -489,12 +592,14 @@ async function inspect(theme, width, configured = true) {
     await page.reload();
     await listAction("person","bob").waitFor();
     await listAction("person","bob").click();
-    await page.locator("#peerConnections").waitFor();
-    await backToSidebar();
+    await detailsList.waitFor();
+    await mainLog.getByText("我已经整理好了，发你看一下。",{exact:true}).waitFor({state:"attached"});
+    await verifyResizing();
+    if (width===360) await backToSidebar();
     await checkRow(listAction("person","bob"));
     await capture("directory-selected");
     if(width===360)await listAction("person","bob").click();
-    const archived = page.locator('#peerConnections [data-channel="ch_archive"]');
+    const archived = detailChannel("ch_archive");
     await archived.getByRole("button",{name:"归档",exact:true}).click();
     await archived.waitFor({state:"detached"});
     await backToSidebar();

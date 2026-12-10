@@ -1,0 +1,42 @@
+.layout-splitter { display: none }
+
+@media (min-width: 1080px) {
+  .app > .sidebar {
+    width: var(--left-sidebar-width, 288px);
+    min-width: 0;
+    container: mesh-nav / inline-size;
+  }
+  .app > .conn-sidebar { flex-basis: var(--right-sidebar-width, clamp(380px, 31vw, 420px)) }
+  .app > .workspace { min-inline-size: 340px }
+  .layout-splitter {
+    position: relative;
+    z-index: 2;
+    display: block;
+    flex: 0 0 8px;
+    margin-inline: -4px;
+    cursor: col-resize;
+    touch-action: none;
+    outline: 0;
+  }
+  .layout-splitter::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 3px;
+    width: 2px;
+    background: var(--tab-accent);
+    opacity: 0;
+  }
+  .layout-splitter:is(:hover, :focus-visible)::after,
+  .app[data-resizing="left"] #leftSplitter::after,
+  .app[data-resizing="right"] #rightSplitter::after { opacity: .85 }
+  .app[data-resizing] { -webkit-user-select: none; user-select: none; cursor: col-resize }
+  .app:has(> #connectionSidebar[hidden]) > #rightSplitter { display: none }
+}
+
+@container mesh-nav (max-width: 268px) {
+  .brand-bar { gap: 4px; padding-inline: 7px }
+  .brand-title { gap: 3px }
+  .account-pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .brand-logo { width: 20px; height: 20px }
+  .brand-bar > .icon-btn { flex: 0 0 24px; width: 24px }
+}

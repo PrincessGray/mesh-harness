@@ -1,5 +1,5 @@
 import { escapeHtml as esc } from "./markdown.mjs";
-import { channelState, channelStatus } from "./connections.mjs";
+import { channelState, channelStatus, contactInitial } from "./connections.mjs";
 
 const statusPriority = { incoming: 0, active: 1, outgoing: 2, neutral: 3 };
 const modes = { chat: "问答", task: "任务", cowork: "协作", handoff: "交接" };
@@ -49,6 +49,19 @@ export function floatingSessions(person, accountId, getPair) {
 export function managedSessions(person, accountId, getPair) {
   const list = sessionConnections(person,accountId);
   return list.length ? list.map(c=>channelLine(c,accountId,getPair,true)).join("") : '<p class="empty-note">暂无会话连接</p>';
+}
+
+export function contactDetailsMarkup(peerId) {
+  return '<header class="conn-head conn-profile-head"><div class="conn-heading">' +
+    '<span class="avatar-circle contact-avatar" aria-hidden="true">' + esc(contactInitial(peerId)) + '</span>' +
+    '<h2 id="connectionTitle" dir="auto">' + esc(peerId) + '</h2></div>' +
+    '<button type="button" id="connectionClose" class="icon-btn" aria-label="关闭联系人详情" title="关闭联系人详情">×</button></header>' +
+    '<div class="conn-profile-body"><div class="net-actions conn-profile-actions">' +
+    '<button type="button" id="contactChat" class="btn btn-primary" data-peer-action="chat">发消息</button>' +
+    '<button type="button" id="peerType" class="btn" data-peer-action="permanent" aria-pressed="false">设为长期</button></div>' +
+    '<div class="net-section-heading"><h3>Agent 会话连接</h3>' +
+    '<button type="button" id="detailNewChannel" class="btn" data-peer-action="new">＋ 新建 Agent 连接</button></div>' +
+    '<div id="peerConnections"></div><div class="conn-error" role="status"></div></div>';
 }
 
 export function pendingInvitations(channels, rooms, accountId) {

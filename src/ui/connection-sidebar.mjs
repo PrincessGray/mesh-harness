@@ -4,6 +4,7 @@ import {
 } from "./connections.mjs";
 import {attachFiles, bindComposer, encodeFiles} from "./channel-tools.mjs";
 import {escapeHtml as esc} from "./markdown.mjs";
+import {contactDetailsMarkup, managedSessions} from "./network-detail.mjs";
 
 export function connectionControls(channel, accountId) {
   const state = channelState(channel);
@@ -40,6 +41,7 @@ export async function readConnectionTail(channelId, previous, api, signal, since
 
 const markup = `
   <header class="conn-head">
+    <button type="button" id="connectionBack" class="btn" data-peer-action="back" hidden>← 返回列表</button>
     <div class="conn-heading"><span class="state-dot"></span><h2 id="connectionTitle"></h2></div>
     <button type="button" id="connectionClose" class="icon-btn" aria-label="关闭连接侧栏" title="关闭连接侧栏">×</button>
     <div id="connectionPanelSubtitle" class="conn-subtitle"></div>
@@ -72,9 +74,10 @@ function replaceMarkup(el, html) {
   }
 }
 
-export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor, modeName, renderLog, onAction}) {
+export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor, modeName, renderLog, onAction,
+    isPermanent, onPeerAction}) {
   const doc = root.ownerDocument;
-  const viewport = doc.defaultView.matchMedia("(max-width: 1079px)");
+  const viewport = doc.defaultView.matchMedia("(width < 1080px)");
   const remembered = new Map();
   let current = null, opener = null;
   const background = [doc.querySelector(".sidebar"), doc.querySelector("#workspace")].filter(Boolean);
@@ -82,6 +85,7 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
 
   function syncDrawer() {
     const modal = !!current && viewport.matches;
+    doc.querySelector("#peerDetails")?.setAttribute("aria-expanded", String(current?.kind === "details"));
     backdrop.hidden = !modal;
     if (modal) {
       root.setAttribute("role", "dialog");
@@ -100,12 +104,16 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     if (!current) return;
     const v = current;
     const heldFocus = viewport.matches || root.contains(doc.activeElement);
-    v.controller.abort();
-    clearInterval(v.timer);
-    v.draft.text = v.input.value;
-    v.draft.files = v.files.take();
+    if (v.kind === "contact") {
+      v.controller.abort();
+      clearInterval(v.timer);
+      v.draft.text = v.input.value;
+      v.draft.files = v.files.take();
+      if (!v.draft.text && !v.draft.files.length && !v.pending.length) remembered.delete(v.chatKey);
+    }
     current = null;
     root.hidden = true;
+    delete root.dataset.mode;
     root.replaceChildren();
     syncDrawer();
     if (restoreFocus && heldFocus) {
@@ -113,7 +121,50 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
       target?.focus({preventScroll:true});
     }
     opener = null;
-    if (!v.draft.text && !v.draft.files.length && !v.pending.length) remembered.delete(v.chatKey);
+  }
+
+  function beginMode(mode, html) {
+    const trigger = root.contains(doc.activeElement) ? opener : doc.activeElement;
+    close({restoreFocus:false});
+    opener = trigger;
+    root.innerHTML = html;
+    root.dataset.mode = mode;
+    root.setAttribute("aria-labelledby", "connectionTitle");
+    root.hidden = false;
+  }
+
+  function updateDetails(person) {
+    const v = current;
+    if (v?.kind !== "details" || person?.peerId !== v.peerId) return;
+    v.person = person;
+    const permanent = isPermanent(v.peerId);
+    const toggle = root.querySelector("#peerType");
+    toggle.setAttribute("aria-pressed", String(permanent));
+    toggle.textContent = permanent ? "取消长期" : "设为长期";
+    const list = root.querySelector("#peerConnections");
+    const html = managedSessions(person, getAccount().account_id, pairFor);
+    if (list._connectionMarkup === html) return;
+    const focused = list.contains(doc.activeElement) ? doc.activeElement : null;
+    const id = focused?.closest("[data-channel]")?.dataset.channel;
+    const action = focused?.dataset.action;
+    replaceMarkup(list, html);
+    if (id && action) {
+      const restored = [...list.querySelectorAll("[data-action]")].find(el =>
+        el.dataset.action === action && el.closest("[data-channel]")?.dataset.channel === id);
+      (restored ?? root.querySelector("#detailNewChannel")).focus({preventScroll:true});
+    }
+  }
+
+  function openDetails(person) {
+    if (!person?.peerId) return;
+    if (current?.kind === "details" && current.peerId === person.peerId) return updateDetails(person);
+    const returnTo = current?.data?.peer_account_id === person.peerId ? current.id : null;
+    beginMode("details", contactDetailsMarkup(person.peerId));
+    current = {kind:"details", peerId:person.peerId, person, error:root.querySelector(".conn-error")};
+    updateDetails(person);
+    syncDrawer();
+    const row = returnTo && [...root.querySelectorAll("[data-channel]")].find(el => el.dataset.channel === returnTo);
+    (row?.querySelector('[data-action="view"]') ?? root.querySelector("#connectionClose")).focus({preventScroll:true});
   }
 
   function paint(v) {
@@ -122,12 +173,13 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
 
   function update(channel) {
     const v = current;
-    if (!v || channel?.channel_id !== v.id) return;
+    if (v?.kind !== "contact" || channel?.channel_id !== v.id) return;
     v.data = channel;
     const accountId = getAccount().account_id;
     const controls = connectionControls(channel, accountId);
     const pair = pairFor(channel);
     const find = s => root.querySelector(s);
+    find("#connectionBack").hidden = !channel.peer_account_id;
     const boundNames = [pair.mine, pair.theirs].map(side => side.includes(" · ") ? side.split(" · ")[0] : "");
     const title = channel.note?.trim() || (boundNames.some(Boolean) ? [boundNames[0] || "我方",boundNames[1] || "对方"].join(" ⇄ ") : channel.peer_account_id ? channel.peer_account_id + " · 会话连接" : "待领取邀请");
     find("#connectionTitle").textContent = title;
@@ -164,7 +216,7 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
 
   async function refresh(sinceSeq) {
     const v = current;
-    if (!v) return;
+    if (v?.kind !== "contact") return;
     if (v.reading) {
       if (Number.isSafeInteger(sinceSeq)) v.reread = Math.min(v.reread ?? Infinity, sinceSeq);
       return;
@@ -238,15 +290,11 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
       update(channel);
       return refresh();
     }
-    const trigger = root.contains(doc.activeElement) ? opener : doc.activeElement;
-    close({restoreFocus:false});
-    opener = trigger;
+    beginMode("chat", markup);
     const scope = sidebarChannelsKey(getAccount());
     const chatKey = "contact:" + JSON.stringify([scope, channel.channel_id]);
     const draft = remembered.get(chatKey) ?? {text:"", files:[], pending:[]};
     remembered.set(chatKey,draft);
-    root.innerHTML = markup;
-    root.hidden = false;
     const form = root.querySelector("form"), input = form.elements.namedItem("message");
     const v = current = {kind:"contact", id:channel.channel_id, data:channel, scope, chatKey, draft,
       rows:[], pending:draft.pending, controller:new AbortController(), input, form,
@@ -271,21 +319,33 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     const v = current;
     if (!v) return;
     if (e.target.closest("#connectionClose")) return close();
+    const peerButton = e.target.closest("[data-peer-action]");
+    if (peerButton) {
+      const peerId = v.kind === "details" ? v.peerId : v.data.peer_account_id;
+      if (peerId) {
+        try { await onPeerAction(peerButton.dataset.peerAction, peerId); }
+        catch (err) { if (current === v) v.error.textContent = err.message; }
+      }
+      return;
+    }
     const mention = e.target.closest("[data-conn-mention]");
     if (mention) {
       const input = v.input;
       input.setRangeText(mentionInsertion(input.value.slice(0,input.selectionStart),mention.dataset.connMention),input.selectionStart,input.selectionEnd,"end");
       input.focus(); v.syncComposer(); return;
     }
-    const button = e.target.closest("[data-conn-action]");
+    const button = e.target.closest(v.kind === "details" ? "[data-action]" : "[data-conn-action]");
     if (!button || v.busyAction) return;
-    const action = button.dataset.connAction;
+    const action = button.dataset.connAction ?? button.dataset.action;
+    const channel = v.kind === "details"
+      ? v.person.connections.find(c => c.channel_id === button.closest("[data-channel]")?.dataset.channel)
+      : v.data;
+    if (!channel) return;
     const menu = button.closest("details");
     if (menu) menu.open = false;
     v.busyAction = true; button.disabled = true;
     v.error.textContent = "";
-    if (action === "bind" && viewport.matches) close({restoreFocus:false});
-    try { await onAction(action, v.data); }
+    try { await onAction(action, channel); }
     catch (err) { if (current === v) v.error.textContent = err.message; }
     finally { v.busyAction = false; button.disabled = false; }
   });
@@ -306,5 +366,11 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first?.focus(); }
   });
   viewport.addEventListener("change", syncDrawer);
-  return {open, update, close, refresh, reset() { close({restoreFocus:false}); remembered.clear(); }, get channel() { return current?.data; }};
+  return {
+    open, openDetails, update, updateDetails, close, refresh,
+    reset() { close({restoreFocus:false}); remembered.clear(); },
+    get channel() { return current?.data; },
+    get peerId() { return current?.peerId ?? current?.data?.peer_account_id ?? null; },
+    get mode() { return root.dataset.mode ?? null; },
+  };
 }

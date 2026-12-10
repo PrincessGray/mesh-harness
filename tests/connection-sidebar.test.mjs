@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {connectionControls, readConnectionTail} from "../src/ui/connection-sidebar.mjs";
+import {connectionControls, mountConnectionSidebar, readConnectionTail} from "../src/ui/connection-sidebar.mjs";
 
 const channel = (status, initiator_id = "alice") => ({
   channel_kind:"session", channel_id:"ch_session", peer_account_id:"bob", status, initiator_id,
@@ -76,4 +76,66 @@ test("closing or switching the sidebar aborts stale history, including reads tha
 test("a malformed full page cannot loop indefinitely", async () => {
   const api = async () => ({messages:Array.from({length:100},()=>({seq:0}))});
   await assert.rejects(readConnectionTail("ch_bad", [], api, new AbortController().signal), /下一页/);
+});
+
+// Only the DOM surfaces used by the sidebar controller; Chrome exercises the actual markup and focus order.
+function sidebarFixture() {
+  const nodes = new Map();
+  const doc = {defaultView:{matchMedia:() => ({matches:false,addEventListener(){}})}, addEventListener(){}, querySelector:() => null};
+  function element(selector) {
+    if (nodes.has(selector)) return nodes.get(selector);
+    const el = {
+      dataset:{}, value:"", ownerDocument:doc, parentElement:{dataset:{},querySelector:element},
+      addEventListener(){}, setAttribute(){}, removeAttribute(){}, focus(){}, contains:() => false,
+      querySelector:element, querySelectorAll:() => [], replaceChildren(){nodes.clear();},
+      elements:{namedItem:() => element("#connectionMessage")},
+    };
+    nodes.set(selector,el);
+    return el;
+  }
+  const root = element("aside");
+  const reads = [];
+  const controller = mountConnectionSidebar({
+    root, backdrop:element("backdrop"), api:async url => {reads.push(url);return {messages:[]};},
+    getAccount:() => ({configured:true,url:"https://test.invalid",account_id:"local"}),
+    pairFor:() => ({mine:"Codex · A",theirs:"Codex · B"}), modeName:() => "问答",
+    isPermanent:() => false, renderLog(){},
+  });
+  return {controller, root, element, reads};
+}
+
+test("details and chat swap in one sidebar and restore each connection's draft independently", async t => {
+  const {controller,root,element,reads} = sidebarFixture();
+  t.after(() => controller.reset());
+  const first = channel("active"), second = {...first,channel_id:"ch_other"};
+  const person = {peerId:first.peer_account_id,connections:[first,second]};
+  controller.openDetails(person);
+  assert.equal(controller.mode,"details");
+  assert.equal(controller.peerId, person.peerId);
+  assert.equal(controller.channel,undefined);
+  await controller.refresh();
+  assert.deepEqual(reads,[]);
+  for (const [connection,draft] of [[first,"第一条连接的草稿"],[second,"另一条连接的草稿"]]) {
+    await controller.open(connection);
+    assert.equal(controller.mode,"chat");
+    assert.equal(controller.channel, connection);
+    assert.equal(element("#connectionBack").hidden,false);
+    assert.equal(element("#connectionMessage").value,"");
+    element("#connectionMessage").value = draft;
+    controller.openDetails(person);
+    assert.equal(controller.mode,"details");
+  }
+  controller.updateDetails({...person,connections:[first]});
+  assert.doesNotMatch(element("#peerConnections").innerHTML,/ch_other/);
+  await controller.open(first);
+  assert.equal(element("#connectionMessage").value,"第一条连接的草稿");
+  controller.close();
+  assert.equal(root.hidden,true);
+  assert.equal(controller.mode,null);
+  await controller.open({...second,peer_account_id:null});
+  assert.equal(element("#connectionBack").hidden,true);
+  assert.equal(element("#connectionMessage").value,"另一条连接的草稿");
+  controller.reset();
+  await controller.open(second);
+  assert.equal(element("#connectionMessage").value,"");
 });

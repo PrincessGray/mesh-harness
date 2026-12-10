@@ -76,7 +76,7 @@ test("dashboard routes serve the packaged UI, its modules and icons", async t =>
     const expected = source.replace("</head>", '<script>window.__BRIDGE_TOKEN__="test";</script>\n</head>');
     assert.equal(await response.text(), expected);
   }
-  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs", "/ui/network-sidebar.mjs", "/ui/network-activity.mjs", "/ui/network-detail.mjs", "/ui/connection-sidebar.mjs", "/ui/agent-visibility.mjs"]) {
+  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs", "/ui/network-sidebar.mjs", "/ui/network-activity.mjs", "/ui/network-detail.mjs", "/ui/connection-sidebar.mjs", "/ui/agent-visibility.mjs", "/ui/splitters.mjs"]) {
     const module = await fetch(base + path);
     assert.equal(module.status, 200, path);
     assert.match(module.headers.get("content-type"), /javascript/);
@@ -147,12 +147,14 @@ test("opening a connection preserves the current chat, selects its owner when ne
   const active = {id:"peer",peerId:"peer"}, calls = [];
   const ctx = vm.createContext({tab:"messages", view:{kind:"direct",id:active.id},
     allContacts:()=>[active],peerKey:c=>c.peer_account_id || c.channel_id,
+    document:{querySelector:()=>({classList:{add:name=>ctx.events.push(name)}})}, events:[],
     selectView:(kind,p)=>calls.push([kind,p.id]),connectionSidebar:{open:c=>calls.push(["side",c.channel_id])},
     activity:{previews:new Map()},paintNetwork(){}});
   vm.runInContext(source.match(/^async function openConnection\([^]*?^}/m)[0],ctx);
   const open = channel => {ctx.channel=channel;return vm.runInContext("openConnection(channel)",ctx);};
   const session={channel_id:"ch_session",peer_account_id:"peer",channel_kind:"session"};
   await open(session);
+  assert.deepEqual(ctx.events,["detail"]);
   assert.deepEqual(calls.splice(0),[["side","ch_session"]]);
   ctx.view={kind:"invitations",setup:true};
   await open(session);
@@ -190,4 +192,51 @@ test("network search stays visible while Harness keeps its own collapsible filte
   assert.equal($("search").value,"release");
   await vm.runInContext('setTab("messages")',ctx);
   assert.equal($("search").value,"contact");
+});
+
+test("contact details keep the current main chat and direct drafts mounted; picking a contact changes the main peer", async () => {
+  const source = await readFile(new URL("../src/ui/app.mjs", import.meta.url), "utf8");
+  const people = [{id:"bob",peerId:"bob"}, {id:"alice",peerId:"alice"}];
+  const events = [];
+  const ctx = vm.createContext({
+    allContacts:() => people, view:{kind:"direct",id:"bob"},
+    document:{querySelector:() => ({classList:{add(){}}})},
+    selectView:(kind,person) => {ctx.view={kind,id:person.id};events.push("main:"+person.id);},
+    connectionSidebar:{
+      openDetails(person) {this.mode="details";this.peerId=person.id;events.push("details:"+person.id);},
+      close() {this.mode=null;events.push("close");},
+    },
+  });
+  vm.runInContext(source.match(/^function showContactDetails\([^]*?^}/m)[0],ctx);
+  vm.runInContext('showContactDetails("bob", true); showContactDetails("bob", true); showContactDetails("alice");',ctx);
+  assert.deepEqual(events,["details:bob","close","main:alice","details:alice"]);
+});
+
+test("centered actions resume the latest direct chat and the narrow drawer that launched them", async () => {
+  const source = await readFile(new URL("../src/ui/app.mjs", import.meta.url), "utf8");
+  const channel={channel_id:"ch_one",peer_account_id:"bob"}, person={id:"bob",peerId:"bob"};
+  const events=[];
+  const panel={mode:"chat",peerId:"bob",channel,
+    close(){this.mode=null;events.push("close");},
+    open(c){events.push("chat:"+c.channel_id);},
+    openDetails(p){events.push("details:"+p.id);},
+  };
+  const ctx=vm.createContext({
+    allContacts:()=>[person],channels:[channel],narrowSidebar:{matches:true},connectionSidebar:panel,
+    tab:"messages",selectView:(kind,data)=>{assert.equal(data,person);events.push(kind);},
+    page:{previous:{kind:"direct",id:"bob",data:{id:"stale"}}},
+  });
+  ctx.view=ctx.page;
+  for (const name of ["suspendNarrowSidebar","leaveSetup"]) {
+    vm.runInContext(source.match(new RegExp("^function "+name+"\\([^]*?^}","m"))[0],ctx);
+  }
+  vm.runInContext("suspendNarrowSidebar(page); leaveSetup(page);",ctx);
+  assert.deepEqual(events.splice(0),["close","direct","chat:ch_one"]);
+  panel.mode="details";panel.channel=null;
+  vm.runInContext("suspendNarrowSidebar(page); leaveSetup(page);",ctx);
+  assert.deepEqual(events.splice(0),["close","direct","details:bob"]);
+  ctx.narrowSidebar.matches=false;
+  panel.mode="chat";panel.channel=channel;
+  vm.runInContext("suspendNarrowSidebar(page); leaveSetup(page);",ctx);
+  assert.deepEqual(events,["direct"]);
 });

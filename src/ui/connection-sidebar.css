@@ -1,4 +1,4 @@
-/* The open channel is an independent conversation beside the main workspace. */
+/* Contact details and session conversations share the panel beside the main workspace. */
 .conn-sidebar {
   flex: 0 0 clamp(380px, 31vw, 420px);
   min-width: 0;
@@ -172,7 +172,7 @@
   .setup-page > .setup-nav { height: 60px }
   .setup-page > .setup-body { padding-top: 8px }
 }
-@media (max-width: 1079px) {
+@media (width < 1080px) {
   .conn-sidebar {
     position: fixed;
     z-index: 42;

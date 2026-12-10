@@ -706,6 +706,8 @@
   </style>
   <link rel="stylesheet" href="/ui/network-detail.css">
   <link rel="stylesheet" href="/ui/connection-sidebar.css">
+  <link rel="stylesheet" href="/ui/splitters.css">
+  <script type="module" src="/ui/splitters.mjs"></script>
 </head>
 <body>
   <aside class="host-restart" id="hostRestartBanner" aria-label="宿主重启建议" hidden>
@@ -718,7 +720,7 @@
   </aside>
   <div class="app">
     <!-- Left Sidebar -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="mainSidebar">
       <div class="brand-bar">
         <img class="brand-logo" src="/icons/mesh.svg" alt="">
         <div class="brand-title">Mesh <span class="brand-tag">Harness</span></div>
@@ -778,7 +780,9 @@
     </aside>
 
     <!-- Main Workspace -->
+    <div class="layout-splitter" id="leftSplitter" role="separator" tabindex="0" aria-label="调节左侧栏宽度" aria-controls="mainSidebar" aria-orientation="vertical" aria-valuemin="220" aria-valuemax="420" aria-valuenow="288" title="拖动或用左右键调节，双击恢复默认宽度"></div>
     <main class="workspace" id="workspace"></main>
+    <div class="layout-splitter" id="rightSplitter" role="separator" tabindex="0" aria-label="调节右侧栏宽度" aria-controls="connectionSidebar" aria-orientation="vertical" aria-valuemin="320" aria-valuemax="420" aria-valuenow="397" title="拖动或用左右键调节，双击恢复默认宽度"></div>
     <div id="connectionBackdrop" class="conn-backdrop" aria-hidden="true" hidden></div>
     <aside id="connectionSidebar" class="conn-sidebar" aria-label="会话连接" hidden></aside>
   </div>
