@@ -57,9 +57,15 @@ function assertExpandedBinding(card, {mine, theirs, note, modeLabel}) {
   }
   const mineRow = card.search(/<[^>]+class="[^"]*\bnet-binding-mine\b[^"]*"/);
   const peerRow = card.search(/<[^>]+class="[^"]*\bnet-binding-theirs\b[^"]*"/);
-  assert.ok(mineRow >= 0 && peerRow > mineRow, "local and peer bindings have separate, ordered rows");
+  const metaRow = card.search(/<[^>]+class="[^"]*\bnet-connection-meta\b[^"]*"/);
+  assert.ok(mineRow >= 0 && peerRow > mineRow && metaRow > peerRow, "local, peer and status metadata appear in top-to-bottom order");
+  if (note.trim()) {
+    const titleRow = card.search(/<[^>]+class="[^"]*\bnet-channel-title\b[^"]*"/);
+    assert.ok(titleRow >= 0 && titleRow < mineRow, "note title sits on the first row above bindings");
+  }
   assert.equal(visibleText(card.slice(mineRow, peerRow)), mine);
-  assert.ok(visibleText(card.slice(peerRow)).startsWith("⇄ " + theirs));
+  assert.equal(visibleText(card.slice(peerRow, metaRow)), "⇄ " + theirs);
+  assert.match(visibleText(card.slice(metaRow)), new RegExp("^正在连接 · " + modeLabel));
   const open = card.match(/<button\b[^>]*data-action="open"[^>]*>([\s\S]*?)<\/button>/);
   assert.ok(open, "the title or binding pair is a keyboard-accessible open button");
   assert.equal(visibleText(open[1]), note.trim() || mine + " ⇄ " + theirs);

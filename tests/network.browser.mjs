@@ -374,10 +374,21 @@ async function inspect(theme, width, configured = true, auxiliary = false) {
   }
 
   async function checkCardList(list) {
-    await checkBindingRows(list.locator('[data-channel="ch_invite"]'), "Antigravity · " + longThread.title, "对方未绑定");
+    const blank = list.locator('[data-channel="ch_invite"]');
+    await checkBindingRows(blank, "Antigravity · " + longThread.title, "对方未绑定");
+    const blankPeer = await blank.locator(".net-binding-theirs").boundingBox();
+    const blankMeta = await blank.locator(".net-connection-meta").boundingBox();
+    assert.ok(blankMeta.y >= blankPeer.y + blankPeer.height - 1, "status metadata sits on the bottom row");
     const named = list.locator('[data-channel="ch_draft"]');
-    await named.getByRole("button", {name:"校对发布清单", exact:true}).waitFor();
+    const title = named.getByRole("button", {name:"校对发布清单", exact:true});
+    await title.waitFor();
     await checkBindingRows(named, "Codex · " + thread.title, "Codex · " + lookupThread.title);
+    const titleBox = await title.boundingBox();
+    const namedMine = await named.locator(".net-binding-mine").boundingBox();
+    const namedPeer = await named.locator(".net-binding-theirs").boundingBox();
+    const namedMeta = await named.locator(".net-connection-meta").boundingBox();
+    assert.ok(namedMine.y >= titleBox.y + titleBox.height - 1, "note sits on the first row above bindings");
+    assert.ok(namedMeta.y >= namedPeer.y + namedPeer.height - 1, "status metadata sits below bindings");
   }
 
   async function verifyAuxiliary() {

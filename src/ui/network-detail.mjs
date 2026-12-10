@@ -42,10 +42,10 @@ function channelLine(channel, accountId, getPair, layout) {
     : '<button type="button" class="net-binding-pair net-binding-open" data-action="open"' + tooltip + '>' + rows + '</button>';
   const heading = note
     ? '<button type="button" class="net-channel-title" data-action="open">' + esc(note) + '</button>' : '';
+  const meta = '<span class="net-connection-meta"><i aria-hidden="true" class="state-dot '+esc(status.tone)+'"></i>' +
+    '<span class="channel-status '+esc(status.tone)+'">'+esc(status.label)+'</span> · '+esc(mode)+'</span>';
   return '<article class="net-connection" data-channel="'+esc(channel.channel_id)+'"><div class="net-connection-copy">' +
-    '<span class="net-connection-title"><span class="net-connection-meta"><i aria-hidden="true" class="state-dot '+esc(status.tone)+'"></i>' +
-    '<span class="channel-status '+esc(status.tone)+'">'+esc(status.label)+'</span> · '+esc(mode)+'</span>'+heading+'</span>' +
-    bindings+'</div><div class="net-actions">'+controls.join("")+'</div></article>';
+    heading + bindings + meta + '</div><div class="net-actions">'+controls.join("")+'</div></article>';
 }
 
 export function floatingSessions(person, accountId, getPair) {

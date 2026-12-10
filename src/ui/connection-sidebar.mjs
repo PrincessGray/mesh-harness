@@ -353,8 +353,8 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     dot.className = "state-dot " + controls.status.tone;
     dot.title = controls.status.label;
     const sub = find(".conn-subtitle");
-    replaceMarkup(sub, '<span class="conn-context-status">' + esc(controls.status.label + " · " + modeName(channel)) +
-      '</span><span class="conn-bindings net-binding-pair">' + bindingRows(pair) + '</span>');
+    replaceMarkup(sub, '<span class="conn-bindings net-binding-pair">' + bindingRows(pair) +
+      '</span><span class="conn-context-status">' + esc(controls.status.label + " · " + modeName(channel)) + '</span>');
     sub.title = pair.mine + " ⇄ " + pair.theirs;
     const manage = [];
     if (controls.canEnd) manage.push(actionButton("end","结束连接"));

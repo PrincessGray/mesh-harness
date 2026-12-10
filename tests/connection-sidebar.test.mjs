@@ -111,11 +111,16 @@ test("an open connection shows separate binding rows and preserves its complete 
   await controller.open(channel("active"));
   const subtitle = element(".conn-subtitle");
   assert.equal(subtitle.title, "Codex · A ⇄ Codex · B");
-  const [mineRow, peerRow] = subtitle.innerHTML.split(/(?=<[^>]+class="[^"]*\bnet-binding-theirs\b[^"]*")/);
-  assert.match(mineRow, /class="[^"]*\bnet-binding-mine\b/);
-  assert.doesNotMatch(mineRow.replace(/<[^>]+>/g, ""), /⇄|Codex · B/);
-  assert.match(mineRow.replace(/<[^>]+>/g, ""), /Codex · A/);
-  assert.equal(peerRow.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), "⇄ Codex · B");
+  const minePos = subtitle.innerHTML.search(/<[^>]+class="[^"]*\bnet-binding-mine\b[^"]*"/);
+  const peerPos = subtitle.innerHTML.search(/<[^>]+class="[^"]*\bnet-binding-theirs\b[^"]*"/);
+  const statusPos = subtitle.innerHTML.search(/<[^>]+class="[^"]*\bconn-context-status\b[^"]*"/);
+  assert.ok(minePos >= 0 && peerPos > minePos && statusPos > peerPos, "bindings sit above status metadata");
+  const mineText = subtitle.innerHTML.slice(minePos, peerPos).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const peerText = subtitle.innerHTML.slice(peerPos, statusPos).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const statusText = subtitle.innerHTML.slice(statusPos).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  assert.equal(mineText, "Codex · A");
+  assert.equal(peerText, "⇄ Codex · B");
+  assert.equal(statusText, "正在连接 · 问答");
 });
 
 test("details and chat swap in one sidebar and restore each connection's draft independently", async t => {

@@ -25,10 +25,9 @@
 .net-connection-copy { flex:1 1 11rem; min-width:0; display:grid; gap:3px }
 .net-connection-copy strong { font-weight:600 }
 .net-connection-copy small { color:var(--muted); font-size:11px; line-height:1.35 }
-.net-connection-title { display:flex; align-items:baseline; flex-wrap:wrap; gap:3px 7px; min-width:0; max-width:100%; font-size:12px }
-.net-connection-meta { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; color:var(--muted) }
-.net-connection-title .state-dot { align-self:center; margin:0; flex:none }
-.net-connection-title .channel-status { white-space:nowrap }
+.net-connection-meta { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:12px; line-height:1.35; color:var(--muted); justify-self:start; margin-top:2px }
+.net-connection-meta .state-dot { align-self:center; margin:0; flex:none }
+.net-connection-meta .channel-status { white-space:nowrap }
 .net-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px }
 .net-actions .btn { min-height:28px; padding:3px 9px; line-height:1.35; font-size:12px }
 .net-section-heading,.net-person-summary {
@@ -57,7 +56,7 @@
   min-width:0; max-width:100%; border:0; border-radius:3px; padding:0; background:transparent;
   color:var(--ink); font:inherit; text-align:start; overflow-wrap:anywhere; cursor:pointer
 }
-.net-channel-title { font-size:13px; font-weight:600 }
+.net-channel-title { font-size:13px; font-weight:600; line-height:1.4; justify-self:start }
 .net-channel-title:hover, .net-binding-open:hover .net-binding-mine { text-decoration:underline; text-underline-offset:2px }
 .net-channel-title:focus-visible, .net-binding-open:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 .net-binding-pair {
@@ -69,6 +68,7 @@
 .net-binding-theirs > [aria-hidden] { flex:none }
 .net-binding-theirs > :last-child { min-width:0 }
 .net-float > .net-connection .net-connection-copy { display:flex; align-items:center; flex-wrap:wrap; column-gap:7px }
+.net-float > .net-connection .net-connection-meta { margin-top:0; flex:none }
 .net-float > .net-connection .net-binding-pair { display:flex; align-items:baseline; gap:5px; flex:1 1 9rem }
 .net-float > .net-connection :is(.net-binding-mine,.net-binding-theirs > :last-child,.net-channel-title) {
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis
