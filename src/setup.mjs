@@ -2,7 +2,7 @@
 /**
  * Mesh Harness One-Command Installer (Zero-Dependency Node 22+ ESM)
  * Auto-detects installed harnesses (Codex, Antigravity, DeepSeek Harness),
- * wires MCP / Sidecar / Plugin configs idempotently, and installs per-host Skills.
+ * wires MCP / Sidecar / Plugin configs idempotently, and installs the shared Skill.
  */
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -30,21 +30,25 @@ function writeText(filePath, content, dryRun) {
   fs.writeFileSync(filePath, content, "utf8");
 }
 
-function installSkill(destDir, skillFileName, dryRun) {
-  const srcRoot = path.join(pkgRoot, "skills", "agent-mesh");
-  const skillSrc = path.join(srcRoot, skillFileName);
-  const refDirSrc = path.join(srcRoot, "references");
-  if (!dryRun) {
-    fs.mkdirSync(path.join(destDir, "references"), { recursive: true });
-    fs.copyFileSync(skillSrc, path.join(destDir, "SKILL.md"));
-    if (fs.existsSync(refDirSrc)) {
-      for (const entry of fs.readdirSync(refDirSrc)) {
-        const s = path.join(refDirSrc, entry);
-        if (fs.statSync(s).isFile()) fs.copyFileSync(s, path.join(destDir, "references", entry));
-      }
-    }
+function installSkill(sharedSkillsDir, legacyHostDirs, dryRun) {
+  const dest = path.join(sharedSkillsDir, "mesh-harness");
+  const entry = path.join(dest, "SKILL.md");
+  if (dryRun) return entry;
+
+  const src = path.join(pkgRoot, "skills", "mesh-harness");
+  // Install a standalone copy even if a previous skill manager linked this name.
+  if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(dest);
+  fs.cpSync(src, dest, { recursive: true });
+
+  // Remove only the former skill after the replacement, never the target of a link.
+  const legacySkillsDirs = [sharedSkillsDir, ...legacyHostDirs.map(dir => path.join(dir, "skills"))];
+  for (const dir of legacySkillsDirs) {
+    const legacy = path.join(dir, "agent-mesh");
+    const stat = fs.lstatSync(legacy, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) fs.unlinkSync(legacy);
+    else if (stat?.isDirectory()) fs.rmSync(legacy, { recursive: true, force: true });
   }
-  return path.join(destDir, "SKILL.md");
+  return entry;
 }
 
 function upsertCodexToml(raw, nodeExe, mcpScript, meshUrl) {
@@ -234,23 +238,27 @@ export function runSetup(options = {}) {
     restarts: [],
   };
 
-  // 1. Codex
   const codexDir = path.join(home, ".codex");
-  if (fs.existsSync(codexDir)) {
+  const agyDir = path.join(home, ".gemini", "antigravity");
+  const geminiConfigDir = path.join(home, ".gemini", "config");
+  const hasCodex = fs.existsSync(codexDir);
+  const hasAntigravity = fs.existsSync(agyDir) || fs.existsSync(geminiConfigDir);
+  const sharedSkill = (hasCodex || hasAntigravity)
+    ? installSkill(path.join(home, ".agents", "skills"), [codexDir, agyDir, geminiConfigDir], dryRun) : null;
+
+  // 1. Codex
+  if (hasCodex) {
     const configPath = path.join(codexDir, "config.toml");
     const current = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : "";
     backupOnce(configPath, dryRun);
     writeText(configPath, upsertCodexToml(current, nodeExe, mcpScript, options.port ? meshUrl : undefined), dryRun);
-    const skillPath = installSkill(path.join(codexDir, "skills", "agent-mesh"), "SKILL.md", dryRun);
-    report.installed.push({ harness: "codex", config: configPath, skill: skillPath });
+    report.installed.push({ harness: "codex", config: configPath, skill: sharedSkill });
   } else {
     report.skipped.push({ harness: "codex", reason: `${codexDir} not found` });
   }
 
   // 2. Antigravity
-  const agyDir = path.join(home, ".gemini", "antigravity");
-  const geminiConfigDir = path.join(home, ".gemini", "config");
-  if (fs.existsSync(agyDir) || fs.existsSync(geminiConfigDir)) {
+  if (hasAntigravity) {
     const permissionNote = antigravityPermissionNote(path.join(geminiConfigDir, "config.json"));
     if (permissionNote) report.notes.push(permissionNote);
     const project = dryRun ? null : ensureAntigravityProject({
@@ -286,8 +294,7 @@ export function runSetup(options = {}) {
     };
     writeText(sidecarPath, `${JSON.stringify(sidecarCfg, null, 2)}\n`, dryRun);
 
-    const skillPath = installSkill(path.join(agyDir, "skills", "agent-mesh"), "SKILL.antigravity.md", dryRun);
-    report.installed.push({ harness: "antigravity", config: mcpConfigPath, sidecar: sidecarPath, skill: skillPath, ...(project && { project: project.path }) });
+    report.installed.push({ harness: "antigravity", config: mcpConfigPath, sidecar: sidecarPath, skill: sharedSkill, ...(project && { project: project.path }) });
   } else {
     report.skipped.push({ harness: "antigravity", reason: `${agyDir} not found` });
   }

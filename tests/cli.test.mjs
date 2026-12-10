@@ -176,7 +176,10 @@ test("marketplace resolves its plugin, both skills and the MCP server inside the
     assert.ok(text.includes("name: "+path.basename(folder)));
     for(const ref of text.matchAll(/`(references\/[\w.-]+\.md)`/g)) assert.ok(bundled.has(path.posix.join(folder,ref[1])));
   }
-  assert.ok(bundled.has("skills/agent-mesh/SKILL.md") && bundled.has(plugin.mcpServers.slice(2)));
+  assert.deepEqual([...bundled].filter(file => /^skills\/[^/]+\/SKILL\.md$/.test(file)).sort(), [
+    "skills/mesh-harness/SKILL.md", "skills/mesh-link/SKILL.md",
+  ]);
+  assert.ok(bundled.has(plugin.mcpServers.slice(2)));
   const mcp = (await json(plugin.mcpServers)).mcpServers["agent-mesh"];
   assert.equal(mcp.command,"node");
   assert.deepEqual(mcp.args,["${CLAUDE_PLUGIN_ROOT}/src/mcp.mjs"]);

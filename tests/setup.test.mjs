@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSetup } from "../src/setup.mjs";
 
-test("setup.mjs installs configs and host-specific skills idempotently without clobbering existing entries", (t) => {
+test("setup.mjs installs configs and a shared skill idempotently without clobbering existing entries", (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mesh-setup-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
@@ -31,15 +31,22 @@ test("setup.mjs installs configs and host-specific skills idempotently without c
   const first = runSetup({ homeDir: home, env: {}, nodeExe: "/usr/bin/node", port: 4321 });
   assert.deepEqual(first.installed.map((x) => x.harness), ["codex", "antigravity", "deepseek"]);
 
-  // Codex config preserved + generic skill installed (no Conversation ID note)
+  // Existing host configs are preserved.
   const codexToml = fs.readFileSync(path.join(home, ".codex", "config.toml"), "utf8");
   assert.match(codexToml, /\[mcp_servers\.other\]/);
   assert.match(codexToml, /\[mcp_servers\.agent-mesh\]/);
-  const codexSkill = fs.readFileSync(path.join(home, ".codex", "skills", "agent-mesh", "SKILL.md"), "utf8");
-  assert.doesNotMatch(codexSkill, /Conversation ID/);
-  assert.ok(fs.existsSync(path.join(home, ".codex", "skills", "agent-mesh", "references", "tools.md")));
+  const sharedDir = path.join(home, ".agents", "skills", "mesh-harness");
+  const skillFile = path.join(sharedDir, "SKILL.md");
+  assert.equal(first.installed.find(host => host.harness === "codex").skill, skillFile);
+  assert.equal(first.installed.find(host => host.harness === "antigravity").skill, skillFile);
+  const skill = fs.readFileSync(skillFile, "utf8");
+  assert.match(skill, /^name: mesh-harness$/m);
+  assert.match(skill, /Conversation ID/);
+  for (const file of ["SKILL.md", "references/tools.md", "references/install.md"]) {
+    const source = new URL("../skills/mesh-harness/" + file, import.meta.url);
+    assert.deepEqual(fs.readFileSync(path.join(sharedDir, file)), fs.readFileSync(source));
+  }
 
-  // Antigravity config preserved + sidecar + Antigravity-specific skill installed
   const agyCfg = JSON.parse(fs.readFileSync(path.join(home, ".gemini", "config", "mcp_config.json"), "utf8"));
   assert.ok(agyCfg.mcpServers.existing);
   const mcp=fileURLToPath(new URL('../src/mcp.mjs',import.meta.url)).replaceAll('\\','/');
@@ -50,9 +57,6 @@ test("setup.mjs installs configs and host-specific skills idempotently without c
   const sidecar = JSON.parse(fs.readFileSync(sidecarPath, "utf8"));
   assert.deepEqual(sidecar.args, [scriptPath("desktop-sidecar.mjs")]);
   assert.ok(fs.statSync(sidecar.args[0]).isFile());
-  const agySkill = fs.readFileSync(path.join(home, ".gemini", "antigravity", "skills", "agent-mesh", "SKILL.md"), "utf8");
-  assert.match(agySkill, /Conversation ID/);
-
   // DeepSeek patch updated
   const dshYaml = fs.readFileSync(path.join(home, ".dsh", "profiles", "desktop", "cordis.patch.yml"), "utf8");
   assert.match(dshYaml, /id: agent-mesh-live/);
@@ -72,6 +76,59 @@ test("setup.mjs installs configs and host-specific skills idempotently without c
     ["doubao", "on_demand"],
     ["workbuddy", "on_demand"],
   ]);
+});
+
+test("shared skill migration cleans only the retired folders, and dry-run leaves them intact", t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "mesh-skill-migration-"));
+  t.after(() => fs.rmSync(home, {recursive:true, force:true}));
+  const parents = [".agents", ".codex", ".gemini/antigravity", ".gemini/config"]
+    .map(root => path.join(home, root, "skills"));
+  for (const parent of parents) {
+    const sibling = path.join(parent, "agent-mesh-extra");
+    fs.mkdirSync(sibling, {recursive:true});
+    fs.writeFileSync(path.join(sibling, "SKILL.md"), "other skill");
+    const legacy = path.join(parent, "agent-mesh");
+    fs.mkdirSync(legacy);
+    fs.writeFileSync(path.join(legacy, "SKILL.md"), "old skill");
+  }
+  const before = fs.readdirSync(home, {recursive:true}).sort();
+  const preview = runSetup({homeDir:home, env:{}, dryRun:true});
+  assert.deepEqual(fs.readdirSync(home, {recursive:true}).sort(), before);
+  const shared = path.join(parents[0], "mesh-harness", "SKILL.md");
+  assert.deepEqual(preview.installed.map(host => host.skill), [shared, shared]);
+  assert.equal(fs.existsSync(path.dirname(shared)), false);
+  for (const parent of parents) {
+    const previous = fs.readFileSync(path.join(parent, "agent-mesh", "SKILL.md"), "utf8");
+    assert.equal(previous, "old skill");
+  }
+
+  runSetup({homeDir:home, env:{}});
+  assert.ok(fs.statSync(shared).isFile());
+  for (const parent of parents) {
+    assert.equal(fs.lstatSync(path.join(parent, "agent-mesh"), {throwIfNoEntry:false}), undefined);
+    assert.equal(fs.readFileSync(path.join(parent, "agent-mesh-extra", "SKILL.md"), "utf8"), "other skill");
+  }
+});
+
+test("migration unlinks a legacy skill without deleting its target", t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "mesh-skill-link-"));
+  t.after(() => fs.rmSync(home, {recursive:true, force:true}));
+  const skills = path.join(home, ".codex", "skills");
+  const target = path.join(home, "managed-skill");
+  const legacy = path.join(skills, "agent-mesh");
+  fs.mkdirSync(skills, {recursive:true});
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, "SKILL.md"), "managed skill");
+  try {
+    fs.symlinkSync(target, legacy, process.platform === "win32" ? "junction" : "dir");
+  } catch (error) {
+    if (!["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) throw error;
+    return t.skip("Directory links are unavailable on this filesystem");
+  }
+
+  runSetup({homeDir:home, env:{}});
+  assert.equal(fs.lstatSync(legacy, {throwIfNoEntry:false}), undefined);
+  assert.equal(fs.readFileSync(path.join(target, "SKILL.md"), "utf8"), "managed skill");
 });
 
 test("setup.mjs restarts installed hosts when restart=true and skips in dry-run", (t) => {
@@ -157,7 +214,9 @@ test("Antigravity setup registers the fallback project once and reports its file
   assert.equal(fs.existsSync(projectsDir), false);
   assert.equal(fs.existsSync(workspace), false);
 
-  const {project} = setup(false);
+  const {project, skill} = setup(false);
+  assert.equal(skill, path.join(home, ".agents", "skills", "mesh-harness", "SKILL.md"));
+  assert.ok(fs.statSync(skill).isFile());
   assert.equal(path.dirname(project), projectsDir);
   const original = JSON.parse(fs.readFileSync(project, "utf8"));
   assert.equal(original.name, "AgentMesh Route");
