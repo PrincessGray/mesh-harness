@@ -205,7 +205,9 @@ export function createCodexBridge(options = {}) {
   const {trackCreation, ...turns} = store;
   function createThread(args) {
     const track = args.source && (first => trackCreation(first, args.source, args.suppressReturn));
-    return createCodexThread(args, connect, undefined, track || undefined);
+    return createCodexThread(args, connect, options.openCodexDesktop, track || undefined, {
+      codexHome, waitMs: options.codexWorkspaceWaitMs,
+    });
   }
   return {resolveThread,listThreads,readThread,createThread,...turns,...handoffs};
 }

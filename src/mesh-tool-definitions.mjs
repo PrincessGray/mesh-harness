@@ -142,7 +142,7 @@ export const TOOLS = [
         model: { type: "string", minLength: 1, description: "Antigravity 可选 flash / pro 等模型。豆包支持官方 CLI 的模型 ID 或可唯一匹配的名称，可用 doubao model list 查看。" },
         wait: { type: "boolean", default: false, description: "豆包默认后台创建并返回 turn_id，绑定来源时新 thread_id 与完整回复自动送回。豆包传 true 同步等首条回复；其他宿主沿用原有创建行为。" },
         timeout_sec: { type: "integer", minimum: 1, maximum: 3600, description: "豆包 wait=true 的等待上限，默认 900 秒。超时后继续查询原 turn_id。" },
-        open_desktop: { type: "boolean", description: "Codex 默认在桌面打开新会话。后台创建传 false。回执 desktop.url 可再次打开同一会话。" },
+        open_desktop: { type: "boolean", description: "Codex 默认打开新会话。新工作区先由桌面端登记。如回执 desktop.status 为 awaiting_workspace，请在桌面确认目录后打开 desktop.url 进入已建会话。后台创建传 false。" },
       },
     },
   },

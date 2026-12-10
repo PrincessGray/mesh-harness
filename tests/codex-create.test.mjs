@@ -52,16 +52,19 @@ async function until(check) {
   assert.fail("Timed out waiting for native Codex history");
 }
 
-test("creation opens the exact indexed thread, and a desktop launch failure preserves the receipt", async () => {
+test("native creation opens the accepted thread even when history has not indexed it; a launch failure preserves its IDs", async () => {
   for (const broken of [false, true]) {
     const calls = [];
     const client = {
-      initialize() {}, release() { calls.push("release"); },
+      initialize() {}, release(options) {
+        assert.equal(options.resumedThread, id);
+        calls.push("release");
+      },
       async request(method) {
         calls.push(method);
         if (method === "thread/start") return { thread: { id } };
         if (method === "turn/start") return { turn: { id: "first" } };
-        if (method === "thread/list") return { data: [{ id }] };
+        if (method === "thread/list") return { data: [] };
         return {};
       },
     };
@@ -71,7 +74,8 @@ test("creation opens the exact indexed thread, and a desktop launch failure pres
       calls.push("open");
       if (broken) throw Error("no desktop");
     });
-    assert.deepEqual(calls, ["thread/start", "thread/name/set", "turn/start", "thread/list", "open", "release"]);
+    assert.deepEqual(calls, ["thread/start", "thread/name/set", "turn/start", "open", "release"]);
+    assert.equal(result.native_turn_id, "first");
     assert.equal(result.status, "created");
     assert.equal(result.thread_id, id);
     assert.equal(result.desktop.url, url);
@@ -151,7 +155,10 @@ test("HTTP MCP wakes a queued task in the original native Codex thread without o
   assert.match(created.thread_id, /^[a-f0-9-]{36}$/);
   assert.ok(created.native_turn_id);
   assert.equal(created.cwd, cwd);
-  const listed = await rpc("list_threads", { harness: "codex", query: title });
+  const listed = await until(async () => {
+    const page = await rpc("list_threads", { harness: "codex", query: title });
+    return page.threads.some(t => t.title === title) && page;
+  });
   assert.deepEqual(listed.threads.map(t => t.title), [title]);
   const read = () => hub.readThread({ harness: "codex", thread: created.thread_id });
   await until(async () => (await read()).messages.some(m => m.role === "assistant" && m.text === "offline answer 1"));

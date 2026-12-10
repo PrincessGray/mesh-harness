@@ -4,6 +4,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { readCodexDesktopProject } from "./codex-desktop-projects.mjs";
 import { uuid } from "../addresses.mjs";
 
 // A private stdio client of the native desktop protocol. Keep the writer alive
@@ -76,8 +77,8 @@ export function openCodexServer({ invocation, codexHome, cwd }) {
     },
     release({ resumedThread } = {}) {
       released = true;
-      // Native resume can dequeue before emitting turn/started. Closing stdin in that
-      // interval aborts the very turn we just woke. Probe live state if the event is late.
+      // A start or resume may return before turn/started. Keep stdin open while
+      // the accepted turn is running, even if its notification is late.
       if (resumedThread && !sawTurn && !failure) {
         const checkIdle = async () => {
           if (!sawTurn && !failure) {
@@ -111,7 +112,31 @@ export async function openDesktop(url) {
   }
 }
 
-export async function createCodexThread({ cwd, message, title, open_desktop = true, empty = false }, connect, launch = openDesktop, trackFirstTurn) {
+// Give Desktop the folder first. Its native flow registers the project and owns
+// any trust prompt. Opening the thread during that prompt would cover it.
+async function prepareDesktopWorkspace(cwd, open, launch, { codexHome, waitMs = 3000 }) {
+  const url = "codex://new?path=" + encodeURIComponent(cwd);
+  const lookup = () => readCodexDesktopProject(codexHome, cwd);
+  let project = lookup();
+  if (project.registered) return { status: "registered", url, projectId: project.projectId };
+  if (!open) return { status: "skipped", url };
+
+  try {
+    await launch(url);
+  } catch (error) {
+    return { status: "failed", url, error: error.message };
+  }
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    project = lookup();
+    if (project.registered) return { status: "registered", url, projectId: project.projectId };
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return { status: "requested", url };
+    await delay(Math.min(remaining, 150));
+  }
+}
+
+export async function createCodexThread({ cwd, message, title, open_desktop = true, empty = false }, connect, launch = openDesktop, trackFirstTurn, desktopOptions) {
   if (typeof cwd !== "string" || !path.isAbsolute(cwd) || (process.platform === "win32" && !/^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(cwd)))
     throw Error("cwd 必须是已有目录的绝对路径");
   if (!empty && (typeof message !== "string" || !message.trim())) throw Error("首条消息不能为空");
@@ -121,40 +146,41 @@ export async function createCodexThread({ cwd, message, title, open_desktop = tr
   if (!(await stat(cwd)).isDirectory()) throw Error("cwd 必须是目录");
   const name = title?.trim() || Array.from((message || "群聊成员").trim().replace(/\s+/gu, " ")).slice(0, 80).join("");
   const client = connect(cwd);
-  let threadId;
+  let threadId, firstTurnRequested = false;
   try {
     await client.initialize();
-    const { thread } = await client.request("thread/start", { cwd, ephemeral: false });
+    const workspace = desktopOptions && await prepareDesktopWorkspace(cwd, open_desktop && !empty, launch, desktopOptions);
+    const { thread } = await client.request("thread/start", {
+      cwd, ephemeral: false, ...(workspace?.projectId && { projectId: workspace.projectId }),
+    });
     if (!uuid.test(thread?.id) || thread.ephemeral) throw Error("Codex 未返回持久会话");
     threadId = thread.id;
     await client.request("thread/name/set", { threadId, name });
     if (empty) return {harness:"codex",status:"created",thread_id:threadId,title:name,cwd};
+    firstTurnRequested = true;
     const { turn } = await client.request("turn/start", { threadId, input: [{ type: "text", text: message, text_elements: [] }] });
     if (!turn?.id) throw Error("Codex 未确认首轮消息");
     const tracking = trackFirstTurn?.({threadId, nativeTurnId:turn.id, title:name});
-    // Empty named threads already appear in session_index, but are hidden in
-    // Desktop. Its native interactive list only admits a materialized turn.
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const listed = await client.request("thread/list", { includedThreadIds: [threadId], archived: false });
-      if (listed.data.some(row => row.id === threadId)) {
-        const desktop = { url: `codex://threads/${threadId}`, status: "skipped" };
-        if (open_desktop) {
-          try {
-            await launch(desktop.url);
-            desktop.status = "requested";
-          } catch (error) {
-            // The persistent thread already exists. Retrying creation would duplicate it.
-            desktop.status = "failed";
-            desktop.error = error.message;
-          }
-        }
-        return { harness: "codex", status: "created", thread_id: threadId, title: name, cwd, native_turn_id: turn.id, desktop, ...tracking };
-      }
-      await delay(100);
+    // The native IDs acknowledge creation. Desktop history can index the turn later.
+    const desktop = { url: `codex://threads/${threadId}`, status: "skipped" };
+    if (open_desktop && workspace) {
+      desktop.workspace = { status: workspace.status, url: workspace.url };
+      if (workspace.error) desktop.workspace.error = workspace.error;
     }
-    throw Error("尚未在 Codex 桌面会话目录中确认首轮消息");
+    if (open_desktop && workspace?.status === "requested") {
+      desktop.status = "awaiting_workspace";
+    } else if (open_desktop) {
+      try {
+        await launch(desktop.url);
+        desktop.status = "requested";
+      } catch (error) {
+        desktop.status = "failed";
+        desktop.error = error.message;
+      }
+    }
+    return { harness: "codex", status: "created", thread_id: threadId, title: name, cwd, native_turn_id: turn.id, desktop, ...tracking };
   } catch (error) {
     if (threadId) throw Error("Codex 已分配会话 " + threadId + "，请先按 ID 核对再重试。" + error.message);
     throw error;
-  } finally { client.release(); }
+  } finally { client.release(firstTurnRequested ? { resumedThread: threadId } : undefined); }
 }
