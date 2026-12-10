@@ -89,9 +89,9 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
   const cloudSse = enableCloudSse ? createCloudSseReceiver({
     getConfig:getCloudHubConfig, bridge, onLog:m => console.error(m),
     enableGroups:true,
-    onChannelsChanged(kind="channels") {
+    onChannelsChanged(kind="channels", update={}) {
       for (const res of dashboardStreams) {
-        if (!res.write("event: "+kind+"\ndata: {}\n\n")) {
+        if (!res.write("event: "+kind+"\ndata: "+JSON.stringify(update)+"\n\n")) {
           dashboardStreams.delete(res);
           res.end();
         }
@@ -117,10 +117,15 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         return res.end(html);
       }
 
-      if (req.method === "GET" && ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/group-editor.mjs", "/ui/channel-tools.mjs", "/ui/host-restarts.mjs"].includes(pathname)) {
-        const script = await fs.readFile(new URL(".." + pathname, import.meta.url));
-        res.writeHead(200, {"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"no-cache"});
-        return res.end(script);
+      if (req.method === "GET" && /^\/ui\/[a-z][a-z0-9-]*\.(?:mjs|css)$/.test(pathname)) {
+        try {
+          const asset = await fs.readFile(new URL(".." + pathname, import.meta.url));
+          const type = pathname.endsWith(".css") ? "text/css" : "text/javascript";
+          res.writeHead(200, {"Content-Type":type+"; charset=utf-8","Cache-Control":"no-cache"});
+          return res.end(asset);
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
       }
       const iconPathname = pathname === "/favicon.svg" ? "/icons/mesh.svg" : pathname;
       const iconMatch = iconPathname.match(/^\/icons\/([a-z0-9-]+)\.(svg|png)$/);

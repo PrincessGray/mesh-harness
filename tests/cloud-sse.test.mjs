@@ -55,8 +55,12 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
   };
 
   let directoryUpdates = 0;
+  const previewSignals = [];
   const receiver = createCloudSseReceiver({
-    onChannelsChanged: () => { directoryUpdates++; },
+    onChannelsChanged(kind, update) {
+      if (kind === "message-preview") previewSignals.push(update);
+      else directoryUpdates++;
+    },
     getConfig: () => ({ url: baseUrl, token: "tok_alice" }),
     bridge: fakeBridge,
     reconnectMs: 100,
@@ -82,7 +86,8 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
     sseRes.write("data: "+JSON.stringify({type,payload:{channel_id:"ch_1"}})+"\n\n");
   // 1. Self echo event should be ignored
   sseRes.write(`data: ${JSON.stringify({ type: "channel.message", payload: { msg_id: "m_self", channel_id: "ch_1", sender_id: "alice", body: "my own msg" } })}\n\n`);
-  sseRes.write("data: "+JSON.stringify({type:"channel.message",payload:{channel_kind:"direct",msg_id:"direct",channel_id:"ch_1",sender_id:"kevin",body:"私人消息"}})+"\n\n");
+  sseRes.write("data: "+JSON.stringify({type:"channel.message",payload:{channel_kind:"direct",msg_id:"direct",seq:12,channel_id:"ch_1",sender_id:"kevin",body:"私人消息"}})+"\n\n");
+  sseRes.write("data: "+JSON.stringify({type:"channel.message.updated",payload:{channel_id:"ch_1",seq:11,reply:"only in authenticated history"}})+"\n\n");
   // 2. Peer event with attachment should save file, wake local thread, and patch files_ready + agent_done
   sseRes.write(
     `data: ${JSON.stringify({
@@ -104,6 +109,7 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
   }
 
   assert.equal(directoryUpdates, 3);
+  assert.deepEqual(previewSignals, [{channel_id:"ch_1",seq:12},{channel_id:"ch_1",seq:11}]);
   assert.equal(woken.length, 1);
   assert.equal(woken[0].harness, "antigravity");
   assert.equal(woken[0].thread, "agy-1");

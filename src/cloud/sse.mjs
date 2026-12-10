@@ -281,6 +281,11 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
             onChannelsChanged();
             continue;
           }
+          if (event.type === "channel.message" || event.type === "channel.message.updated") {
+            const {channel_id, seq} = event.payload;
+            if (channel_id && Number.isSafeInteger(seq))
+              onChannelsChanged("message-preview", {channel_id, seq});
+          }
           if (event.type === "channel.message.updated") {
             const msg = event.payload;
             if (msg?.channel_kind !== "direct" && msg?.sender_id === me && ["agent_done","failed"].includes(msg.state))

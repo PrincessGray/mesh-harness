@@ -150,32 +150,6 @@
     .filter-pill:hover { background: var(--hover); color: var(--ink); }
     .filter-pill.active { background: var(--elevated); color: var(--ink); font-weight: 600; }
 
-    .section-head {display:flex; align-items:center; gap:6px; min-height:32px; margin:0 2px 3px}
-    .section-toggle, .section-action {
-      display:inline-flex; align-items:center; min-height:28px; border:0; border-radius:6px;
-      font-size:12px; line-height:16px; cursor:pointer; background:transparent;
-    }
-    .section-toggle {flex:1; min-width:0; padding:3px 6px; gap:7px; text-align:left; font-weight:600; color:var(--muted)}
-    .section-toggle:hover, .section-action:hover {background:var(--hover)}
-    .section-chevron {width:10px; flex:none; text-align:center; color:var(--muted)}
-    .section-count {font-size:11px; color:var(--muted); font-weight:400; font-variant-numeric:tabular-nums}
-    .section-action {padding:3px 8px; color:var(--accent)}
-    #contactConnTitle {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-    #paneMessages > section + section {border-top:1px solid var(--border); padding-top:8px}
-    .peer-list .avatar-circle, #groups .avatar-circle {background:var(--elevated); border:1px solid var(--border); color:var(--muted)}
-    .peer-list .selected .avatar-circle, #groups .selected .avatar-circle {color:var(--accent); background:var(--accent-soft)}
-    /* Pair CTA strip in Messages */
-    .pair-strip {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 8px 10px; border-radius: 10px; cursor: pointer; text-align: left;
-      border: 1px dashed color-mix(in srgb, var(--accent) 42%, transparent);
-      background: color-mix(in srgb, var(--accent) 7%, transparent);
-      transition: 120ms;
-    }
-    .pair-strip:hover { background: color-mix(in srgb, var(--accent) 13%, transparent); }
-    .pair-strip-title { font-size: 12px; font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 6px; }
-    .pair-strip-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
-
     /* List rows */
     .row-item {
       width: 100%; border: 0; background: transparent; text-align: left;
@@ -223,37 +197,16 @@
     /* Main Workspace */
     .workspace { flex: 1; min-width: 0; display: flex; background: var(--bg); }
 
-    /* Connection cards in the contact sidebar */
-    .conn-list { display:grid; gap:4px }
-    .connection { position:relative; min-width:0 }
-    .conn-card {
-      display:grid; gap:3px; width:100%; min-width:0; padding:8px 10px; text-align:left;
-      border-radius:8px; border:1px solid transparent; background:transparent; color:var(--ink); cursor:pointer;
-    }
-    .conn-card:hover, .connection:focus-within .conn-card { background:var(--hover) }
-    .conn-card[aria-pressed="true"] { background:var(--active); border-color:color-mix(in srgb,var(--accent) 38%,transparent) }
-    .binding-line { display:grid; grid-template-columns:10px minmax(0,1fr); align-items:center; gap:7px; font-size:12.5px }
-    .binding-line strong,.binding-line > span:last-child,#connectionSubtitle,#directSubtitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-    .binding-line strong { font-weight:580 }
-    .binding-line.peer { color:var(--muted) }
+    /* Channel status and chat subtitles */
+    #connectionSubtitle,#directSubtitle { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
     .state-dot { width:6px;height:6px;border-radius:50%;justify-self:center;background:var(--muted) }
     .state-dot.active { background:var(--green,#36aa88) }
     .state-dot.incoming { background:var(--accent) }
     .state-dot.outgoing { background:var(--amber,#d39436) }
-    .conn-meta { display:flex;align-items:center;gap:6px;padding-left:17px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums }
     .channel-status {color:var(--muted)}
     .channel-status.active {color:var(--green)}
     .channel-status.incoming {color:var(--accent)}
     .channel-status.outgoing {color:var(--amber)}
-    .mode-tag { border:1px solid var(--border-strong);border-radius:4px;padding:0 4px;line-height:15px }
-    .historical .binding-line:first-child { padding-right:50px }
-    .conn-tools { position:absolute;right:5px;top:5px;display:flex;gap:2px;opacity:0;pointer-events:none }
-    .connection:hover .conn-tools,.connection:focus-within .conn-tools,.connection:has([aria-pressed=true]) .conn-tools { opacity:1;pointer-events:auto }
-    .conn-tools button { width:22px;height:22px;border:1px solid var(--border);border-radius:5px;background:var(--panel);color:var(--muted);cursor:pointer;font-size:15px;line-height:1 }
-    .conn-tools button { display:grid;place-items:center;padding:0 }
-    .conn-tools svg { width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round }
-    .conn-tools button:hover,.conn-tools button:focus-visible { color:var(--accent);border-color:var(--accent) }
-    @media (hover:none) { .conn-tools { opacity:1;pointer-events:auto } }
     .archive-heading,.archive-item { display:flex;align-items:center;justify-content:space-between;gap:12px }
     .archive-heading h3 { font-size:13px;margin:8px 0;color:var(--muted) }
     .archive-item { padding:10px 0;border-top:1px solid var(--border) }
@@ -468,7 +421,7 @@
     .row-sub{display:block}.actions:empty{display:none}
     #viewError:not(:empty){padding:7px 14px;color:var(--amber);font-size:12px}
     button[aria-pressed=true]{background:var(--active);color:var(--accent)}
-    .pair-strip,.row-item{text-align:left}.modal-error{color:var(--danger);white-space:pre-wrap}
+    .row-item{text-align:left}.modal-error{color:var(--danger);white-space:pre-wrap}
     .thread-status:empty{display:none}.empty-work button{margin:10px}.mobile-back{display:none}
     @media(max-width:720px){.sidebar{width:100%;max-width:none}.workspace{display:none}.app.detail .sidebar{display:none}.app.detail .workspace{display:flex}.mobile-back{display:inline-flex}.chat-head{flex-wrap:wrap;height:auto;gap:4px}.modal{max-width:95vw}.chip{font-size:10px}}
     .setup-page {
@@ -608,9 +561,7 @@
     .cloud-settings summary{cursor:pointer;font-weight:600;padding:4px 0}
     .cloud-settings[open] summary{margin-bottom:14px}
 
-    .join-entry {display:flex;align-items:center;justify-content:space-between;width:100%;padding:7px 11px;margin:0 0 8px;background:transparent;border:1px solid var(--border);border-radius:7px;color:var(--ink);font:inherit;font-size:12px;cursor:pointer}
-    .join-entry:hover,.guest-open:hover {background:var(--elevated)}
-    .join-entry span {color:var(--muted)}
+    .guest-open:hover {background:var(--elevated)}
     .join-text {width:100%;min-height:72px;resize:vertical;font:inherit}
     .invitation-bar:not([hidden]) {display:block;min-height:0;max-height:40dvh;overflow:auto;padding:0 clamp(12px,3vw,24px);border-bottom:1px solid var(--border);background:var(--panel)}
     .invite-card {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-block:10px}
@@ -625,8 +576,6 @@
     .invite-error:not(:empty) {width:100%;color:var(--danger);font-size:13px}
     .guest-row {display:flex;gap:8px;align-items:center}
     .guest-open {flex:1;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
-    .network-entry {display:flex;gap:6px}
-    .network-entry .join-entry {flex:1;min-width:0}
     .binding-picker {flex-basis:100%;min-width:0;border:1px dashed var(--border-strong);border-radius:8px;padding:10px;background:var(--bg)}
     .binding-picker.over {outline:2px solid var(--accent);outline-offset:-2px}
     .binding-picker label,.channel-form>label {display:grid;gap:5px;color:var(--muted);font-size:12px}
@@ -646,7 +595,6 @@
     .binding-side {display:flex;min-width:0}
     .binding-side>span:first-child,.contact-avatar {flex:none}
     .binding-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .direct-entry {font-weight:600}
     #directDraft:not(:empty) {margin-bottom:6px;font-size:12px;color:var(--muted)}
     #directDraft.failed {color:var(--danger)}
     .chat-head:has(.contact-avatar) {height:auto;min-height:52px;flex-wrap:wrap;padding-block:8px}
@@ -662,14 +610,51 @@
     @media(max-width:720px){.chat-head:has(#bindChannel) .actions {width:100%}.invitation-bar{max-height:38dvh;overflow:auto}}
     .note-field {display:block;margin:8px 0 5px;color:var(--muted);font-size:12px}
     .collaboration-note {display:block;min-width:0;color:var(--ink);font-size:13px;line-height:1.45;overflow-wrap:anywhere;white-space:normal}
-    .conn-card .collaboration-note {padding-inline-start:17px;font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
     .invite-card>.collaboration-note {flex:1 0 100%}
     .chat-head:has(.collaboration-note) {height:auto;min-height:52px;padding-block:8px;flex-wrap:wrap}
     .chat-head-left:has(.collaboration-note) {flex:1 1 220px}
     .rebuild-bar {display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:8px;color:var(--muted);font-size:12px}
     .channel-error {align-self:center;box-sizing:border-box;max-width:100%;padding:5px 10px;border-inline-start:2px solid var(--danger);background:color-mix(in srgb,var(--danger) 9%,var(--panel));color:var(--ink);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
     .channel-error strong {color:var(--danger)} .channel-error small {color:var(--muted);white-space:nowrap}
+
+    /* Network sidebar */
+    #msgTools .icon-btn svg,#networkNav svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+    .net-menu-wrap {position:relative}
+    #networkMenu {position:absolute;z-index:20;inset:calc(100% + 7px) 0 auto auto;min-width:190px;max-width:calc(100vw - 28px);padding:5px;background:var(--sidebar);border:1px solid var(--border-strong);border-radius:12px;box-shadow:0 12px 36px #0003}
+    #networkMenu button,.net-shortcut {border:0;background:transparent;cursor:pointer}
+    #networkMenu button {display:block;width:100%;padding:9px 11px;border-radius:6px;text-align:left;font-size:13px}
+    #networkMenu button:hover,#networkMenu button:focus-visible,.net-row:hover,.net-shortcut:hover {background:var(--hover)}
+    #networkMenu button:focus-visible,#networkNav button:focus-visible,.net-row:focus-visible,.net-shortcut:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+    #paneMessages {min-width:0;padding:6px 6px 12px}
+    #networkList {min-width:0}
+    .net-row {width:100%;display:flex;align-items:center;gap:10px;padding:10px 8px;border:0;border-radius:9px;background:transparent;text-align:left;cursor:pointer;line-height:1.4}
+    .net-row[aria-current="true"] {background:var(--active)}
+    .net-avatar {width:36px;height:36px;flex:0 0 36px;display:grid;place-items:center;border-radius:10px;background:var(--accent-soft);color:var(--accent);font-size:15px;font-weight:650}
+    .net-avatar-group {color:var(--green);background:var(--green-soft)}
+    .net-avatar-guest,.net-avatar-invite {color:var(--amber);background:var(--amber-soft)}
+    .net-copy {min-width:0;flex:1;display:grid;gap:2px}
+    .net-copy strong {overflow-wrap:anywhere;color:var(--ink);font-size:13px;font-weight:600}
+    .net-preview {display:block;min-width:0;white-space:normal;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+    .net-preview.tone-incoming {color:var(--accent)} .net-preview.tone-active {color:var(--green)}
+    .net-preview.tone-outgoing {color:var(--amber)} .net-preview.tone-neutral {color:var(--muted)}
+    .net-trail {display:grid;flex:none;justify-items:end;gap:4px;color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums}
+    .net-badge {display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:999px;padding:0 4px;background:#b53c49;color:#fff;font-size:10px;font-weight:650;line-height:1}
+    .net-unread {width:7px;height:7px;border-radius:50%;background:var(--accent)}
+    .net-empty {padding:18px 12px;color:var(--muted);font-size:12px}
+    .net-address-actions {padding:2px 2px 9px;border-bottom:1px solid var(--border)}
+    .net-section {padding:6px 2px 0}
+    .net-section h3 {margin:8px;font-size:11px;color:var(--muted);font-weight:600}
+    .net-shortcut {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:9px 8px;border-radius:7px;text-align:left}
+    .net-shortcut small {font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+    .net-links {display:flex;flex-wrap:wrap;gap:2px}
+    .net-links button {width:auto;padding:6px 8px;font-size:12px;color:var(--accent)}
+    #networkNav {display:grid;grid-template-columns:1fr 1fr;flex:none;border-top:1px solid var(--border);background:var(--sidebar);padding:4px 8px;gap:4px}
+    #networkNav button {min-height:37px;display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:12px;font-weight:550;cursor:pointer}
+    #networkNav button:hover {background:var(--hover)}
+    #networkNav button[aria-pressed="true"] {color:var(--accent);background:var(--accent-soft)}
+    #networkPendingCount:empty {display:none}
   </style>
+  <link rel="stylesheet" href="/ui/network-detail.css">
 </head>
 <body>
   <aside class="host-restart" id="hostRestartBanner" aria-label="宿主重启建议" hidden>
@@ -693,68 +678,26 @@
 
       <div class="tab-bar">
         <button class="tab-btn" data-tab="external">Harness</button>
-        <button class="tab-btn" data-tab="messages">群聊</button>
+        <button class="tab-btn" data-tab="messages">组网</button>
         <div class="tab-tools" id="msgTools">
-          <button class="icon-btn" id="activeChannels" data-cloud-only title="仅看活跃频道" aria-pressed="false">≡</button>
-          <button class="icon-btn" id="searchBtn" title="搜索">⌕</button>
-          <button class="icon-btn" id="openPairBtnTop" data-cloud-only title="生成连接口令">＋</button>
-          <button class="icon-btn" id="sortBtn" title="按名称排序" aria-pressed="false">⊞</button>
-          <button class="icon-btn" id="groupTop" title="新建群聊">♧</button>
+          <button type="button" class="icon-btn" id="searchBtn" title="搜索" aria-label="搜索"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg></button>
+          <button type="button" class="icon-btn" id="externalSort" title="按名称排序" aria-label="按名称排序" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h15M4 12h11M4 18h7"/></svg></button>
+          <div class="net-menu-wrap">
+            <button type="button" id="networkAdd" class="icon-btn" title="新建" aria-label="新建" aria-expanded="false" aria-controls="networkMenu" aria-haspopup="menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
+            <div id="networkMenu" role="menu" aria-label="组网操作" hidden>
+              <button type="button" role="menuitem" data-net-action="new-group">发起群聊</button>
+              <button type="button" role="menuitem" data-net-action="invite" data-cloud-only>添加联系人 / 邀请</button>
+              <button type="button" role="menuitem" data-net-action="new-session" data-cloud-only>新建 Agent 连接</button>
+              <button type="button" role="menuitem" data-net-action="pair" data-cloud-only>生成一次性口令</button>
+              <button type="button" role="menuitem" data-net-action="join" data-cloud-only>加入连接（口令 / 邀请码）</button>
+            </div>
+          </div>
         </div>
       </div>
 
       <div id="searchBox" class="field search" hidden><input id="search" aria-label="搜索列表" placeholder="搜索当前列表"></div>
       <div class="sidebar-body" id="paneMessages" hidden>
-        <div role="toolbar" aria-label="组网连接" class="network-entry" data-cloud-only><button type="button" class="join-entry" id="inviteContact">邀请联系人<span aria-hidden="true">＋</span></button>
-        <button type="button" class="join-entry" id="openJoin" data-cloud-only>加入连接<span aria-hidden="true">→</span></button></div>
-        <button class="pair-strip" id="openPairStrip" data-cloud-only>
-          <div>
-            <div class="pair-strip-title">⚡ 生成一次性连接口令</div>
-            <div class="pair-strip-sub">通过 mesh-link 连接本机会话</div>
-          </div>
-          <span style="color:var(--accent);font-weight:600;font-size:12px;">发码 →</span>
-        </button>
-
-        <section data-collapse="groups">
-          <div class="section-head">
-            <button type="button" class="section-toggle" data-toggle="groups" aria-controls="groups" aria-expanded="true">
-              <span class="section-chevron" aria-hidden="true">▸</span>
-              <span>群组</span><span class="section-count" id="groupCount"></span>
-            </button>
-            <button class="section-action" id="newGroupBtn">+ 新建</button>
-          </div>
-          <div id="groups"></div>
-        </section>
-        <section id="permanentSection" data-cloud-only data-collapse="permanentContacts" hidden>
-          <div class="section-head">
-            <button type="button" class="section-toggle" data-toggle="permanentContacts" aria-controls="permanentContacts" aria-expanded="true">
-              <span class="section-chevron" aria-hidden="true">▸</span>
-              <span>长期联系人</span><span class="section-count" id="permanentCount"></span>
-            </button>
-          </div>
-          <div id="permanentContacts" class="peer-list"></div>
-        </section>
-        <section data-collapse="contacts" data-cloud-only>
-          <div class="section-head">
-            <button type="button" class="section-toggle" data-toggle="contacts" aria-controls="contacts" aria-expanded="true">
-              <span class="section-chevron" aria-hidden="true">▸</span>
-              <span>临时联系人</span>
-              <span class="section-count" id="contactCount"></span>
-            </button>
-          </div>
-          <div id="contacts" class="peer-list"></div>
-        </section>
-        <section id="contactConns" data-cloud-only data-collapse="contactConns" hidden>
-          <div class="section-head">
-            <button type="button" class="section-toggle" data-toggle="contactConns" aria-controls="contactConnList" aria-expanded="true">
-              <span class="section-chevron" aria-hidden="true">▸</span>
-              <span id="contactConnTitle">连接</span>
-              <span class="section-count" id="contactConnCount"></span>
-            </button>
-            <button type="button" id="addPeerChannel" class="section-action" aria-label="给此联系人新建连接">+ 新建</button>
-          </div>
-          <div id="contactConnList" class="conn-list"></div>
-        </section>
+        <div id="networkList"></div>
       </div>
       <!-- External Tab -->
       <div class="sidebar-body" id="paneExternal" hidden>
@@ -769,6 +712,10 @@
         <div id="externalList"></div>
       </div>
 
+      <nav id="networkNav" aria-label="组网导航" hidden>
+        <button type="button" data-net-action="subtab" data-net-id="messages" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 3v-3H3v-12a1 1 0 0 1 1-1Z"/><path d="M7.5 9h9m-9 4h5"/></svg><span>消息</span></button>
+        <button type="button" data-net-action="subtab" data-net-id="contacts" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3" width="15" height="18" rx="2.5"/><circle cx="12" cy="9.5" r="2.4"/><path d="M8 16c1-3 7-3 8 0"/></svg><span>联系人</span><span id="networkPendingCount"></span></button>
+      </nav>
       <div class="sidebar-foot">
         <span class="live-pill"><span class="live-dot"></span> <span id="service">正在连接</span></span>
         <span>Mesh Harness</span>

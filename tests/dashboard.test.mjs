@@ -14,15 +14,15 @@ test("account and cloud controls start hidden until confirmed, including with a 
     toggleAttribute:(key,on)=>on?flags.add(key):flags.delete(key)}},
     account:{configured:true,account_id:"alice"},identityReady:false});
   vm.runInContext(app.match(/^function paintAccount\(\)[^]*?^}/m)[0],ctx);
-  for(const [ready,configured,tab] of [[false,true,"群聊"],[true,true,"组网"],[true,false,"群聊"]]){
+  for(const [ready,configured,tab] of [[false,true,"组网"],[true,true,"组网"],[true,false,"组网"]]){
     ctx.identityReady=ready;ctx.account.configured=configured;
     vm.runInContext("paintAccount()",ctx);
     assert.equal(flags.has("data-cloud"),ready&&configured);
     assert.equal(element('[data-tab="messages"]').textContent,tab);
   }
-  for(const id of ["accountBtn","activeChannels","openPairStrip","openPairBtnTop","contactConns","permanentSection"])
-    assert.match(html,new RegExp('id="'+id+'" data-cloud-only'));
-  assert.match(html,/data-tab="messages">群聊/);
+  assert.match(html,/id="accountBtn" data-cloud-only/);
+  assert.doesNotMatch(html,/id="(?:activeChannels|openPairStrip|contactConns)"/);
+  assert.match(html,/data-tab="external"[^>]*>Harness<[^]*data-tab="messages"[^>]*>组网</);
 });
 
 test("group editor sends an optional workspace for blank Codex and DeepSeek members", async () => {
@@ -76,7 +76,7 @@ test("dashboard routes serve the packaged UI, its modules and icons", async t =>
     const expected = source.replace("</head>", '<script>window.__BRIDGE_TOKEN__="test";</script>\n</head>');
     assert.equal(await response.text(), expected);
   }
-  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs"]) {
+  for (const path of ["/ui/app.mjs", "/ui/connections.mjs", "/ui/markdown.mjs", "/ui/channel-tools.mjs", "/ui/group-editor.mjs", "/ui/network-sidebar.mjs", "/ui/network-activity.mjs", "/ui/network-detail.mjs"]) {
     const module = await fetch(base + path);
     assert.equal(module.status, 200, path);
     assert.match(module.headers.get("content-type"), /javascript/);
