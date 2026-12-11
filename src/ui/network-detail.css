@@ -93,3 +93,18 @@
   #peerConnections .net-connection,#networkInvitations .net-connection { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:13px 12px }
   #peerConnections .net-actions,#networkInvitations .net-actions { justify-content:flex-start; flex-wrap:wrap; gap:5px }
 }
+
+.conn-peer-controls { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.conn-auto-switch { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 3px 5px; border: 0; border-radius: 5px; color: var(--ink); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
+.conn-auto-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.conn-auto-switch:disabled { cursor: wait; }
+.conn-auto-switch .switch-track { display: flex; align-items: center; width: 28px; height: 17px; padding: 2px; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 99px; }
+.switch-track::before { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--muted); }
+.conn-auto-switch[aria-checked="true"] .switch-track { justify-content: flex-end; background: var(--selection); border-color: var(--tab-accent); }
+.conn-auto-switch[aria-checked="true"] .switch-track::before { background: var(--selection-ink); }
+.friend-form { display: grid; gap: 16px; }
+.friend-form label { display: grid; gap: 6px; font-size: 13px; color: var(--ink); }
+.friend-form .setup-search { min-width: 0; width: 100%; box-sizing: border-box; }
+.friend-feedback { color: var(--ink); margin: 0; }
+.friend-feedback:empty { display: none; }
+.net-avatar img { display: block; }

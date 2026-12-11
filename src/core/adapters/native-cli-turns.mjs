@@ -8,6 +8,7 @@ import { ledgerPath, openLedger } from "./deepseek-ledger.mjs";
 import { deliverCli, invokeCli, isSessionId } from "./doubao-cli.mjs";
 import { deliverWorkBuddy, workBuddyCli, workBuddyId } from "./workbuddy-cli.mjs";
 import { routeHeader } from "../addresses.mjs";
+import { listTurnRows } from "../active-turns.mjs";
 import { SEND_MODES } from "../mesh-modes.mjs";
 
 const now = () => new Date().toISOString();
@@ -114,12 +115,12 @@ export function nativeCliTurns(options, harness, exe, profile) {
       }
     }
   }
-  function getTurnStatus({ turnId, idempotencyKey } = {}) {
+  function getTurnStatus({ turnId, idempotencyKey, activeOnly = false } = {}) {
     pump();
     if (!existsSync(file)) return turnId || idempotencyKey ? null : { turns: [] };
     if (idempotencyKey) return receipt(db().prepare("SELECT * FROM turns WHERE idem=?").get(idempotencyKey),harness,db());
     return turnId ? receipt(db().prepare("SELECT * FROM turns WHERE id=?").get(turnId), harness, db())
-      : { turns: db().prepare("SELECT * FROM turns ORDER BY rowid DESC LIMIT 30").all().map(row => receipt(row, harness, db())) };
+      : { turns: listTurnRows(db(), {activeOnly}).map(row => receipt(row, harness, db())) };
   }
   async function create({message, model, open_desktop, wait, timeoutSec, source, suppressReturn}) {
     const conn = db(), id = harness + "_" + randomUUID(), stamp = now();

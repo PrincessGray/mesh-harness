@@ -1,3 +1,4 @@
+import { listTurnRows } from "../active-turns.mjs";
 import { SEND_MODES } from "../mesh-modes.mjs";
 import {homeKey,openLedger,ledgerPath} from "./deepseek-ledger.mjs";
 import {existsSync} from "node:fs";
@@ -119,11 +120,11 @@ export function createDeepSeekAdapter(options={}){
       handoff_id:row.handoff,reply:row.reply||"",error:row.error,started_at:row.created,updated_at:row.updated,
       return_turn_id:row.return_turn,return_status:row.return_status,...branchState(row.id)};
   }
-  function getTurnStatus({turnId,idempotencyKey}={}){
+  function getTurnStatus({turnId,idempotencyKey,activeOnly=false}={}){
     if(!existsSync(file))return turnId || idempotencyKey ? null : {turns:[]};
     if (idempotencyKey) return view(db().prepare("SELECT * FROM turns WHERE idem=?").get(idempotencyKey));
     return turnId?view(db().prepare("SELECT * FROM turns WHERE id=?").get(turnId)):
-      {turns:db().prepare("SELECT * FROM turns ORDER BY rowid DESC LIMIT 30").all().map(view)};
+      {turns:listTurnRows(db(), {activeOnly}).map(view)};
   }
   async function send({thread,message,mode="task",source=null,route,handoffId=null,idempotencyKey=null,wait=false,suppressReturn = false, onSubmitted = null, timeoutSec=900}={}){
     if(!route || typeof message!=="string"||!message.trim()||!SEND_MODES.includes(mode))throw Error("缺少来源、目标、消息或有效模式");

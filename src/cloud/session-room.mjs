@@ -6,7 +6,7 @@ const contextBudget = 16 * 1024;
 
 export function addressesLocalAgent(message, account) {
   const agent = {member_id:account, handle:account+"的Agent", display_name:account+" 的 Agent", status:"active"};
-  return parseMentions(message.body || "", [agent], "human").targets.length > 0;
+  return parseMentions(message.body || "", [agent], message.sender_type || "human").targets.length > 0;
 }
 
 function ensureCursorTable(db) {

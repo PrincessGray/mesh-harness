@@ -1,5 +1,6 @@
 import {coworkNoticeDue} from "../core/cowork-notices.mjs";
 import {withCloudDb} from "./config.mjs";
+import {isDirectAgentMention, receiveDirectMention} from "./direct-super-agent.mjs";
 import {createGroupReceiver} from "./groups.mjs";
 import {addressesLocalAgent, channelCursor, packChannelHistory} from "./session-room.mjs";
 import { COWORK_NOTICE, deliveryPolicy } from "../core/mesh-modes.mjs";
@@ -119,7 +120,7 @@ async function receiveFiles(msg, request, inboxDir, sourceKey, signal) {
   return saveIncomingAttachments(items, { inboxDir, sourceKey });
 }
 
-export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectMs: retryMs = 2000,
+export function createCloudSseReceiver({ getConfig, bridge, superAgent, inboxDir, reconnectMs: retryMs = 2000,
   pollMs = 1000, reconcileMs = 15000, enableGroups = false, onLog = () => {}, onChannelsChanged = () => {} }) {
   let current;
   let started = false;
@@ -277,6 +278,10 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
           if (groups && ["group.invited","group.updated","group.dissolved","group.message"].includes(event.type)) {
             onChannelsChanged("groups");void groups.sync(me);continue;
           }
+          if (["friend.requested", "friend.accepted", "friend.removed"].includes(event.type)) {
+            onChannelsChanged("friends");
+            continue;
+          }
           if (["channel.invited", "channel.accepted", "channel.revoked"].includes(event.type)) {
             onChannelsChanged();
             continue;
@@ -295,25 +300,33 @@ export function createCloudSseReceiver({ getConfig, bridge, inboxDir, reconnectM
           if (event.type !== "channel.message") continue;
           const msg = event.payload;
           backoff = retryMs;
-          if (msg.channel_kind === "direct" || msg.response_to || !msg.msg_id || !msg.channel_id ||
+          if (msg.response_to || !msg.msg_id || !msg.channel_id ||
               !msg.sender_id || ["agent_done","failed"].includes(msg.state)) continue;
           const room = msg.channel_kind === "session";
           if (room && !["agent","human"].includes(msg.sender_type)) continue;
           // An untyped legacy notification could be a private human message.
-          if (!room && (msg.channel_kind || msg.sender_type === "human" ||
+          const direct = msg.channel_kind === "direct";
+          if (direct && (!superAgent?.getConfig().enabled || !isDirectAgentMention(msg,me))) continue;
+          if (!direct && !room && (msg.channel_kind || msg.sender_type === "human" ||
               !msg.source_thread?.harness || !msg.source_thread?.thread_id)) continue;
-          if (room && msg.sender_type === "human") {
-            if (!addressesLocalAgent(msg,me)) continue;
-          } else if (msg.sender_id === me) continue;
+          if (!direct) {
+            if (room && msg.sender_type === "human") {
+              if (!addressesLocalAgent(msg,me)) continue;
+            } else if (msg.sender_id === me) continue;
+          }
           const key = digest(JSON.stringify([config.url, me, msg.channel_id, msg.msg_id]));
           if (active.has(key) || finished.has(key)) continue;
           active.add(key);
           // Serialize history delivery, then let other requests proceed while the model answers.
-          const prior = room && roomTails.get(msg.channel_id);
+          const ordered = room || direct;
+          const prior = ordered && roomTails.get(msg.channel_id);
           const gate = Promise.withResolvers();
-          if (room) roomTails.set(msg.channel_id, gate.promise);
+          if (ordered) roomTails.set(msg.channel_id, gate.promise);
           const run = (prior || Promise.resolve()).then(() => {
             signal.throwIfAborted();
+            if (direct) return receiveDirectMention({msg, me, config, signal, superAgent, key, request, onLog,
+              loadAttachments:() => receiveFiles(msg,request,inboxDir,key,signal),
+              retry:operation => retryCloud(operation, signal, retryMs)});
             return handle(msg,key,me,room,gate.resolve);
           });
           void run.then(() => {

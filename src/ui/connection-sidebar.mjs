@@ -4,7 +4,7 @@ import {
 } from "./connections.mjs";
 import {attachFiles, bindComposer, encodeFiles} from "./channel-tools.mjs";
 import {escapeHtml as esc} from "./markdown.mjs";
-import {bindingRows, contactDetailsMarkup, managedSessions} from "./network-detail.mjs";
+import {bindingRows, contactDetailsMarkup, managedSessions, peerActionsMarkup} from "./network-detail.mjs";
 import {bindRouteNavigation, routeHeader, splitToggle} from "./breadcrumbs.mjs";
 
 export function connectionControls(channel, accountId) {
@@ -102,7 +102,7 @@ function replaceMarkup(el, html) {
 }
 
 export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor, modeName, renderLog, onAction,
-    isPermanent, onPeerAction, getPerson, onPresentation}) {
+    isPermanent, getFriends, getSuperConfig, onPeerAction, getPerson, onPresentation}) {
   const doc = root.ownerDocument;
   const viewport = doc.defaultView.matchMedia("(width < 1080px)");
   const remembered = new Map();
@@ -297,10 +297,12 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     v.person = person;
     shelf.person = person;
     paintTabs();
-    const permanent = isPermanent(v.peerId);
-    const toggle = root.querySelector("#peerType");
-    toggle.setAttribute("aria-pressed", String(permanent));
-    toggle.textContent = permanent ? "取消长期" : "设为长期";
+    const controls = root.querySelector("#peerActions");
+    const control = controls.contains(doc.activeElement) && doc.activeElement.dataset.peerAction;
+    replaceMarkup(controls,peerActionsMarkup(v.peerId,getFriends?.(),getSuperConfig?.(),isPermanent(v.peerId)));
+    if (control && !controls.contains(doc.activeElement)) {
+      (controls.querySelector('[data-peer-action="'+control+'"]') ?? controls.querySelector("button") ?? root.querySelector("#contactChat"))?.focus({preventScroll:true});
+    }
     const list = root.querySelector("#peerConnections");
     const html = managedSessions(person, getAccount().account_id, pairFor);
     if (list._connectionMarkup === html) return;
@@ -319,7 +321,7 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     if (!person?.peerId) return;
     if (current?.kind === "details" && current.peerId === person.peerId) return updateDetails(person);
     const returnTo = current?.data?.peer_account_id === person.peerId ? current.id : null;
-    beginMode("details", contactDetailsMarkup(person.peerId));
+    beginMode("details", contactDetailsMarkup(person.peerId,getFriends?.(),getSuperConfig?.(),isPermanent(person.peerId)));
     shelf = shelfFor(person.peerId);
     shelf.active = null;
     current = {kind:"details", peerId:person.peerId, person, error:root.querySelector(".conn-error")};
@@ -515,9 +517,13 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     const peerButton = e.target.closest("[data-peer-action]");
     if (peerButton) {
       const peerId = v.kind === "details" ? v.peerId : v.data.peer_account_id;
-      if (peerId) {
+      if (peerId && !v.peerActionPending) {
+        v.peerActionPending = true;
+        peerButton.disabled = true;
+        if (v.error) v.error.textContent = "";
         try { await onPeerAction(peerButton.dataset.peerAction, peerId); }
         catch (err) { if (current === v) v.error.textContent = err.message; }
+        finally { v.peerActionPending = false; peerButton.disabled = false; }
       }
       return;
     }

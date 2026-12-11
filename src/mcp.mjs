@@ -55,6 +55,8 @@ async function tryRemoteCall(method, endpoint, body, caller) {
   const token = loadLocalToken();
   let timeoutMs = 10_000;
   if (endpoint === "/api/threads" && method === "POST") timeoutMs = 90_000;
+  // A scoped network operation may create a work session before asking the Hub to bind it.
+  if (endpoint === "/api/mcp/manage-network") timeoutMs = 920_000;
   // A cold CLI directory request or transcript export can take up to 90s each.
   const uri = new URL(endpoint, "http://localhost");
   const harness = body?.harness || uri.searchParams.get("harness");
@@ -81,16 +83,34 @@ async function tryRemoteCall(method, endpoint, body, caller) {
     });
     if (res.status === 401) throw new Error("本地 Hub Token 校验失败");
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), {status:res.status});
     return data;
   } catch (err) {
-    throw new Error("HTTP bridge: " + err.message);
+    throw Object.assign(new Error("HTTP bridge: " + err.message), {status:err.status});
   }
 }
 
 const localHub = offline ? createAgentHub() : null;
 
-async function dispatchTool(name, args = {}) {
+// DSH owns the private stdio pipe. Its plugin obtains this ID from the native execution context.
+function nativeCaller(meta) {
+  if (process.env.MESH_DSH_NATIVE_TOOLS !== "1") return withRuntimeSource({}, "source_harness");
+  const thread = meta?.dsh_session_id;
+  return typeof thread === "string" && thread ? {source_harness:"deepseek", source_thread:thread} : null;
+}
+
+async function toolsForCaller(meta) {
+  const caller = nativeCaller(meta);
+  if (!offline && (caller?.source_thread || process.env.AGENT_MESH_SESSION_TOKEN)) {
+    try {
+      const result = await tryRemoteCall("GET", "/api/mcp/tools", undefined, caller);
+      if (Array.isArray(result?.tools)) return result.tools;
+    } catch { /* Existing hosts can still discover the ordinary tools while the Hub is offline. */ }
+  }
+  return TOOLS;
+}
+
+async function dispatchTool(name, args = {}, meta) {
   // 兼容旧名（如历史配置仍调 codex_*），统一映射到新原语
   const alias = {
     codex_list_threads: "list_threads",
@@ -99,9 +119,11 @@ async function dispatchTool(name, args = {}) {
     codex_turn_status: "get_turn_status",
   }[name] || name;
 
-  const caller = process.env.MESH_DSH_NATIVE_TOOLS === "1"
-    ? (args.source_harness === "deepseek" ? {source_harness:"deepseek",source_thread:args.source_thread} : null)
-    : withRuntimeSource({},"source_harness");
+  const caller = nativeCaller(meta);
+  if (alias === "manage_network") {
+    if (offline) throw Object.assign(Error("manage_network 需要本机 Hub 核实专属会话"), {status:403});
+    return tryRemoteCall("POST", "/api/mcp/manage-network", args, caller);
+  }
   if (alias === "list_channels") {
     const qs = new URLSearchParams();
     if (args.include_expired) qs.set("include_expired","1");
@@ -128,7 +150,7 @@ async function dispatchTool(name, args = {}) {
     for (const key of ["harness", "limit", "before", "start", "query", "path_only"]) {
       if (args[key] !== undefined) qs.set(key, String(args[key]));
     }
-    const remote = await tryRemoteCall("GET", `/api/threads/${encodeURIComponent(String(args.thread || ""))}/messages?${qs.toString()}`);
+    const remote = await tryRemoteCall("GET", `/api/threads/${encodeURIComponent(String(args.thread || ""))}/messages?${qs.toString()}`, undefined, caller);
     return remote ?? localHub.readThread(args);
   }
   if (alias === "send_message") {
@@ -157,7 +179,7 @@ async function dispatchTool(name, args = {}) {
   }
   if (alias === "create_handoff") {
     args=withRuntimeSource(args,"from_harness");
-    const remote = await tryRemoteCall("POST", "/api/handoffs", args);
+    const remote = await tryRemoteCall("POST", "/api/handoffs", args, caller);
     return remote ?? localHub.createHandoff(args);
   }
   throw new Error(`未知工具: ${name}`);
@@ -183,15 +205,15 @@ async function handleRequest(req) {
     });
   }
   if (method === "ping") return writeJsonRpc({ jsonrpc: "2.0", id, result: {} });
-  if (method === "tools/list") return writeJsonRpc({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
+  if (method === "tools/list") return writeJsonRpc({ jsonrpc: "2.0", id, result: { tools: await toolsForCaller(params?._meta) } });
   if (method === "tools/call") {
     try {
-      const result = await dispatchTool(params?.name, params?.arguments || {});
+      const result = await dispatchTool(params?.name, params?.arguments || {}, params?._meta);
       return writeJsonRpc({
         jsonrpc: "2.0",
         id,
         result: {
-          content: [{ type: "text", text: JSON.stringify(formatMcpResult(params?.name, result, params?.arguments), null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(params?.name === "manage_network" ? result : formatMcpResult(params?.name, result, params?.arguments), null, 2) }],
           isError: false,
         },
       });
@@ -200,7 +222,7 @@ async function handleRequest(req) {
         jsonrpc: "2.0",
         id,
         result: {
-          content: [{ type: "text", text: JSON.stringify({ error: err.message || String(err) }) }],
+          content: [{ type: "text", text: JSON.stringify({ error: err.message || String(err), status:err.status }) }],
           isError: true,
         },
       });

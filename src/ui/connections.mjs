@@ -52,6 +52,31 @@ const channelLabels = {
   closed: endedStatus,
 };
 
+// A retired direct channel remains readable after the permission to send ends.
+export function directHistoryId(person, accountId, instant) {
+  const routes = directRoutes(person, accountId);
+  return (instant ? routes.primary : routes.active)?.channel_id;
+}
+
+export async function sendInstantDirect(person, accountId, payload, api, checkAccount) {
+  checkAccount();
+  let channel = directRoutes(person, accountId).active;
+  if (!channel) {
+    channel = await api("/api/channels", "POST", {
+      peer_account_id:person.peerId, channel_kind:"direct", channel_mode:"chat",
+    });
+  }
+  checkAccount();
+  if (!channel?.channel_id || channel.channel_kind !== "direct" || channelState(channel) !== "active")
+    throw Error("直接聊天尚未接通，请刷新联系人后重试");
+  return api("/api/send", "POST", {...payload, thread:channel.channel_id});
+}
+
+export function directAgentMembers(account, peer, config) {
+  if (!account || !peer || !config?.enabled || !config.capabilities?.direct_super_agent) return [];
+  return [account, peer].map(id => ({handle:id + " 的 Agent", display_name:id + "的Agent"}));
+}
+
 function pendingDirection(channel, accountId) {
   if (!accountId || !channel.initiator_id) return "pending";
   return channel.initiator_id === accountId ? "outgoing" : "incoming";
@@ -68,13 +93,14 @@ export function directSubtitle(channel) {
   return {text:note ? "直接连接 · " + note : "直接连接", title:note};
 }
 
-export function directComposerState({permanent, connections = [], draftState, posting = false}, now = Date.now()) {
-  const locked = !permanent && !connections.some(channel => channelState(channel, now) === "active");
+export function directComposerState({permanent, connections = [], instant = false, draftState, posting = false}, now = Date.now()) {
+  const locked = !permanent && !connections.some(channel => channelState(channel, now) === "active" &&
+    (!instant || (channel.channel_kind ?? "session") === "session"));
   const readOnly = draftState === "creating" || draftState === "sending";
   return {
     locked, readOnly,
     sendDisabled: locked || readOnly || posting || draftState === "waiting",
-    placeholder: locked ? "连接恢复后可直连（临时联系人）" : "发送消息…",
+    placeholder: locked ? (instant ? "连接已结束，加为好友后可随时联系" : "连接恢复后可直连（临时联系人）") : "发送消息…",
   };
 }
 
@@ -290,7 +316,7 @@ export function channelAttachments(message) {
 }
 
 export function channelMessageParts(message, accountId, peerId, formatTime) {
-  if (message.response_to && message.state === "failed") {
+  if (message.response_to && (message.state === "failed" || message.response_failed === true)) {
     return [{error:message.sender_id+" 的 Agent："+message.body, meta:formatTime(message.created_at)}];
   }
   const mine = message.sender_id === accountId;

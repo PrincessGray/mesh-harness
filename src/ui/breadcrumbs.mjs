@@ -27,7 +27,7 @@ function pill(text) {
 }
 
 /** Render the path and its contextual metadata. Actions stay with the host view. */
-export function routeHeader({kind, peer, permanent, activeCount, note, group, channel, title}) {
+export function routeHeader({kind, peer, permanent, friendsSupported, activeCount, note, group, channel, title}) {
   const levels = [step("network", "组网")];
   const meta = [];
   if (peer) levels.push(step("peer", peer, {current:kind === "direct",
@@ -37,7 +37,7 @@ export function routeHeader({kind, peer, permanent, activeCount, note, group, ch
   if (channel) levels.push(step("channel", channel.title || "会话连接", {current:kind === "full", icon:channelDot(channel)}));
   if (kind === "setup") levels.push(step("page", title, {current:true}));
   if (kind === "direct") {
-    meta.push(pill(permanent ? "长期联系人" : "临时联系人"));
+    meta.push(pill(permanent ? (friendsSupported ? "好友" : "长期联系人") : "临时联系人"));
     if (Number.isSafeInteger(activeCount) && activeCount > 0) {
       meta.push('<button type="button" class="route-pill route-activity" data-route-to="connections">' +
         '<span class="state-dot active" aria-hidden="true"></span>' + activeCount + ' 条进行中</button>');

@@ -18,6 +18,7 @@ import { createDeepSeekAdapter } from "./adapters/deepseek.mjs";
 import { createWorkBuddyAdapter } from "./adapters/workbuddy.mjs";
 import { createDoubaoAdapter } from "./adapters/doubao.mjs";
 import { COWORK_NOTICE, deliveryPolicy } from "./mesh-modes.mjs";
+import { hasRoutingActivity } from "./active-turns.mjs";
 import { createChannelTurns } from "./channel-turns.mjs";
 import { createRecordedTurns } from "./recorded-turns.mjs";
 
@@ -344,7 +345,7 @@ export function createAgentHub(options = {}) {
     const receipt=adapters[turn.source.harness].getTurnStatus({turnId:turn.return_turn_id});
     return {...turn,return_dispatch_status:turn.return_status,return_status:receipt?.status??turn.return_status};
   }
-  function getTurnStatus({ turnId = null, harness = null } = {}) {
+  function getTurnStatus({ turnId = null, harness = null, activeOnly = false } = {}) {
     const h = harness === "channel" ? harness : registeredHarness(harness);
     if (turnId) {
       if (turnId.startsWith("cloud_") || h === "channel") {
@@ -368,19 +369,20 @@ export function createAgentHub(options = {}) {
       }
       throw new Error(`Unknown turn_id: ${turnId}`);
     }
-    const all = recorded.recent(h);
-    all.push(...channels.getTurnStatus({}).turns.filter(t=> !h || h === "channel" || h === t.source.harness));
+    // Silent records and outbound cloud turns do not represent work on a local Harness thread.
+    const all = activeOnly ? [] : recorded.recent(h);
+    if (!activeOnly) all.push(...channels.getTurnStatus({}).turns.filter(t=> !h || h === "channel" || h === t.source.harness));
     for (const adapter of Object.values(adapters)) {
       if (h && adapter.name !== h) continue;
       try {
-        const res = adapter.getTurnStatus({});
-        if (res?.turns) all.push(...res.turns);
+        const res = adapter.getTurnStatus({activeOnly});
+        if (res?.turns) all.push(...(activeOnly ? res.turns.filter(hasRoutingActivity) : res.turns));
       } catch {
         // ignore adapter error
       }
     }
     all.sort((a, b) => String(b.updated_at || b.started_at || "").localeCompare(String(a.updated_at || a.started_at || "")));
-    return { turns: all.slice(0, 30).map(withReturn) };
+    return { turns: activeOnly ? all : all.slice(0, 30).map(withReturn) };
   }
 
   async function createHandoff(args = {}) {

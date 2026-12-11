@@ -1,4 +1,5 @@
 import {createHostRestarts,workspaceReloadNotice} from "../host-restarts.mjs";
+import { listTurnRows } from "../active-turns.mjs";
 import { SEND_MODES } from "../mesh-modes.mjs";
 import path from "node:path";
 import os from "node:os";
@@ -126,10 +127,10 @@ export function createAntigravityAdapter(options={}) {
     }
     return outcome;
   }
-  function getTurnStatus({turnId,idempotencyKey}={}){
+  function getTurnStatus({turnId,idempotencyKey,activeOnly=false}={}){
     if (idempotencyKey) return view(db().prepare("SELECT * FROM turns WHERE idem=?").get(idempotencyKey));
     return turnId?view(db().prepare("SELECT * FROM turns WHERE id=?").get(turnId)):
-    {turns:db().prepare("SELECT * FROM turns ORDER BY rowid DESC LIMIT 30").all().map(view)};}
+    {turns:listTurnRows(db(), {activeOnly}).map(view)};}
   const active=()=>Boolean(db().prepare("SELECT 1 FROM heartbeat WHERE at>?").get(Date.now()-15000));
   async function send({thread,message,mode="task",source=null,route,handoffId=null,idempotencyKey=null,wait=false,suppressReturn = false, onSubmitted = null, timeoutSec=900}={}){
     const target=await resolveThread(thread);

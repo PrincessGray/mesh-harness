@@ -1,5 +1,5 @@
 // Apply this projection to every fresh history snapshot, before creating any bubbles.
-// Outbound failures are system notices even when the failed sender was an Agent.
+// Session delivery failures remain visible. A direct human-only view also hides Agent receipts.
 export function filterAgentMessages(kind, rows, hideAgents) {
   if (!hideAgents || !["direct", "contact", "group"].includes(kind)) return { rows, hiddenCount: 0 };
 
@@ -7,6 +7,10 @@ export function filterAgentMessages(kind, rows, hideAgents) {
   let hiddenCount = 0;
   for (const row of rows) {
     const agent = row.sender_type === "agent";
+    if (kind === "direct" && (agent || row.response_to)) {
+      hiddenCount += 1 + Number(Boolean(row.reply && row.state !== "failed"));
+      continue;
+    }
     if (kind === "group") {
       if (agent) hiddenCount++;
       else visible.push(row);

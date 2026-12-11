@@ -704,6 +704,13 @@
     #networkNav button[aria-pressed="true"] svg {color:var(--tab-accent)}
     #networkPendingCount:empty {display:none}
   </style>
+  <style>
+    .direct-access {display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .direct-access:has(#directDraft:empty):has(#directFriendAction[hidden]) {display:none}
+    #directFriendAction:not([hidden]) {margin-block:0 6px;margin-inline-start:auto;color:var(--accent)}
+    .msg-agent[data-speaker="human"] .msg-agent-avatar {color:var(--ink);font-weight:600}
+  </style>
+  <link rel="stylesheet" href="/ui/super-agent-view.css">
   <link rel="stylesheet" href="/ui/network-detail.css">
   <link rel="stylesheet" href="/ui/connection-sidebar.css">
   <link rel="stylesheet" href="/ui/splitters.css">
@@ -747,7 +754,7 @@
           <button type="button" id="networkAdd" class="icon-btn" title="新建" aria-label="新建" aria-expanded="false" aria-controls="networkMenu" aria-haspopup="menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
           <div id="networkMenu" role="menu" aria-label="组网操作" hidden>
             <button type="button" role="menuitem" data-net-action="new-group">发起群聊</button>
-            <button type="button" role="menuitem" data-net-action="invite" data-cloud-only>添加联系人 / 邀请</button>
+            <button type="button" role="menuitem" data-net-action="invite" data-cloud-only>添加好友</button>
             <button type="button" role="menuitem" data-net-action="new-session" data-cloud-only>新建 Agent 连接</button>
             <button type="button" role="menuitem" data-net-action="pair" data-cloud-only>生成一次性口令</button>
             <button type="button" role="menuitem" data-net-action="join" data-cloud-only>加入连接（口令 / 邀请码）</button>

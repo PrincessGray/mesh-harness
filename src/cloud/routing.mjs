@@ -3,8 +3,11 @@ import { deliveryPolicy } from "../core/mesh-modes.mjs";
 import { getCloudHubConfig } from "./config.mjs";
 import { prepareOutgoingFiles, prepareBrowserFiles, saveIncomingAttachments, formatAttachmentsBlock, MAX_INLINE_BYTES } from "./attachments.mjs";
 
-export async function callCloudHub(pathname, { method = "GET", body = null } = {}, cfg = getCloudHubConfig()) {
+export async function callCloudHub(pathname, { method = "GET", body = null, signal } = {}, cfg = getCloudHubConfig()) {
   if (!cfg) throw new Error("未配置云端协作服务（请设置 LIGHTNING_HUB_URL 与 LIGHTNING_HUB_TOKEN）");
+  const timeout = AbortSignal.timeout(15_000);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  requestSignal.throwIfAborted();
   const res = await fetch(`${cfg.url}${pathname}`, {
     method, redirect: "error",
     headers: {
@@ -12,11 +15,67 @@ export async function callCloudHub(pathname, { method = "GET", body = null } = {
       ...(body ? { "Content-Type": Buffer.isBuffer(body) ? "application/octet-stream" : "application/json" } : {}),
     },
     body: Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(15_000),
+    signal: requestSignal,
   });
   const data = await res.json().catch(() => ({}));
+  requestSignal.throwIfAborted();
   if (!res.ok) throw Object.assign(new Error(data.error || `Cloud Hub HTTP ${res.status}`), { status: res.status });
   return data;
+}
+
+export async function hubCapabilities(cfg = getCloudHubConfig(), signal) {
+  const capabilities = {friends:false, direct_super_agent:false, instant_direct:false};
+  if (!cfg) return capabilities;
+  try {
+    const data = await callCloudHub("/v1/capabilities", {signal}, cfg);
+    for (const key of Object.keys(capabilities)) capabilities[key] = data[key] === true;
+    return capabilities;
+  } catch (error) {
+    if (error.status === 404) return capabilities;
+    throw error;
+  }
+}
+
+export async function listFriends(cfg = getCloudHubConfig(), signal) {
+  const unsupported = {friends:[], incoming:[], outgoing:[], supported:false};
+  if (!(await hubCapabilities(cfg,signal)).friends) return unsupported;
+  try {
+    const result = await callCloudHub("/v1/friends", {signal}, cfg);
+    return {...result, supported:true};
+  } catch (error) {
+    if (error.status === 404) return unsupported;
+    throw error;
+  }
+}
+
+export function peerAutoConnect(config, directory, peer) {
+  if (Object.hasOwn(config.autoAcceptPeers ?? {}, peer)) return config.autoAcceptPeers[peer] === true;
+  return directory?.friends?.some(f => f.peer_account_id === peer && f.status === "accepted") === true;
+}
+
+export function friendAction(operation, peer, note, cfg = getCloudHubConfig()) {
+  if (typeof peer !== "string" || !peer.trim()) throw Object.assign(Error("请指定联系人账号"), {status:400});
+  const path = "/v1/friends/" + encodeURIComponent(peer.trim());
+  switch (operation) {
+    case "request": return callCloudHub("/v1/friends/request", {method:"POST", body:{peer_account_id:peer.trim(), note}}, cfg);
+    case "accept": case "reject": return callCloudHub(path + "/" + operation, {method:"POST"}, cfg);
+    case "remove": return callCloudHub(path, {method:"DELETE"}, cfg);
+    default: throw Object.assign(Error("未知的好友操作"), {status:400});
+  }
+}
+
+// Reserved for the dedicated Super Agent and its SSE reply path. Never takes a working thread grant.
+export async function postDirectAgentMessage(channelId, {body, response_to, relay_hop = 0, response_failed = false}, cfg = getCloudHubConfig(), signal) {
+  if (!Number.isInteger(relay_hop) || relay_hop < 0 || relay_hop > 2)
+    throw Object.assign(Error("直连 Agent 接力只允许 0 到 2 跳"), {status:403});
+  if (!(await hubCapabilities(cfg,signal)).direct_super_agent)
+    throw Object.assign(Error("云端 Hub 尚不支持直连 Super Agent"), {status:409});
+  const path = "/v1/channels/" + encodeURIComponent(channelId);
+  const channel = await callCloudHub(path, {signal}, cfg);
+  if (channel.channel_kind !== "direct") throw Object.assign(Error("Super Agent 协商消息需要直接连接"), {status:403});
+  return callCloudHub(path + "/messages", {signal, method:"POST", body:{
+    sender_type:"agent", mode:"chat", body, relay_hop, response_to, ...(response_failed && {state:"failed"}),
+  }}, cfg);
 }
 
 export function listChannels(includeExpired = false, cfg = getCloudHubConfig()) {
@@ -49,14 +108,13 @@ export function setChannelThreads(id, threads) {
   });
 }
 
-export async function createChannelInvite({peer_account_id, channel_kind, channel_mode = "chat", project_key, allow_task, threads = [], ttl_sec, note}) {
+export async function createChannelInvite({peer_account_id, channel_kind, channel_mode = "chat", project_key, allow_task, threads = [], ttl_sec, note}, cfg = getCloudHubConfig()) {
   if (peer_account_id != null && typeof peer_account_id !== "string") throw Error("无效的对方账号");
   if (!["chat","task","cowork","handoff"].includes(channel_mode)) throw Error("无效的频道模式");
   if (ttl_sec !== undefined && (!Number.isSafeInteger(ttl_sec) || ttl_sec < 0)) throw Error("无效的频道有效期");
   if (allow_task !== undefined && typeof allow_task !== "boolean") throw Error("无效的任务授权");
   const peer = peer_account_id?.trim();
   if (channel_kind !== undefined && !["direct","session"].includes(channel_kind)) throw Error("无效的频道类型");
-  const cfg = getCloudHubConfig();
   // Older Hubs silently ignore channel_kind on creation and create a session invite.
   if (channel_kind === "direct") {
     const capabilities = await callCloudHub("/health",{},cfg);

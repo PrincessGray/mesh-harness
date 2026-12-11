@@ -211,7 +211,7 @@ test("switching to Harness and dragging a binding preserves the peer sidebar unt
     view:{kind:"direct", id:peer.id, data:peer}, allContacts:()=>[peer], account:{account_id:"alice"},
     threads:[thread], tab:"messages", sidebarQueries:{}, filter:"all", sidebarCache:{saveNavigation(){}},
     paintNavigation(){}, paintNetwork(){}, paintLists(){}, alphabetical:false, names:{codex:"Codex"},
-    directRoutes:()=>({}), sidebarChannelsKey:()=>"local", outboxes:new Map(), composerDrafts:new Map(),
+    directHistoryId:()=>undefined, instantDirect:()=>false, cloudAccountGeneration:0, sidebarChannelsKey:()=>"local", outboxes:new Map(), composerDrafts:new Map(),
     historyCache:{read(){}}, keyOf:t=>t.harness+"/"+t.thread_id, encode:encodeURIComponent,
     esc:String, icon:()=>"", button:()=>"", splitToggle:()=>"", routeHeader:()=>"", bindRouteNavigation(){},
     on(){}, bindComposer:()=>()=>{}, renderMessages(){}, renderChannelHeader(){}, paintDirectDraft(){},

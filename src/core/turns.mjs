@@ -6,6 +6,7 @@ import path from "node:path";
 
 import {initJobs,pollJob,reserveJob,snapshot} from "./branch-jobs.mjs";
 import {routeHeader} from "./addresses.mjs";
+import { listTurnRows } from "./active-turns.mjs";
 import { queuedSubmissionId } from "./adapters/codex-queue.mjs";
 
 const finished = new Set(["completed", "aborted", "failed", "ambiguous"]);
@@ -241,13 +242,13 @@ export function createTurnStore({directory, resolveThread, findRolloutFile, read
     }, at - now);
     wakeTimer.unref();
   }
-  function getTurnStatus({turnId, idempotencyKey} = {}) {
+  function getTurnStatus({turnId, idempotencyKey, activeOnly = false} = {}) {
     if (idempotencyKey) {
       const row = connect().prepare("SELECT id FROM turns WHERE idem=?").get(idempotencyKey);
       return row ? refresh(row.id) : null;
     }
     if (turnId) return refresh(turnId);
-    const ids = connect().prepare("SELECT id FROM turns ORDER BY rowid DESC LIMIT 20").all();
+    const ids = listTurnRows(connect(), { activeOnly, codex: true });
     return {turns:ids.map(row=>refresh(row.id))};
   }
   async function send({thread,message,mode="task",handoffId=null,source=null,route=null,wait=false,suppressReturn=false, onSubmitted = null,timeoutSec=900,idempotencyKey=null,cwd=null}={}) {

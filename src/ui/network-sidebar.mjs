@@ -1,5 +1,6 @@
 import { channelState, channelStatus, contactInitial } from "./connections.mjs";
 import { escapeHtml as esc } from "./markdown.mjs";
+import { friendRelation } from "./friends.mjs";
 
 const modes = { chat: "问答", task: "任务", cowork: "协作" };
 const time = (value) => (typeof value === "number" ? value : Date.parse(value || "") || 0);
@@ -34,6 +35,7 @@ function activity(c, account, previews, now) {
 export function networkRows({
   account = {},
   rooms = [],
+  friends,
   people = [],
   pairs = [],
   unread = new Set(),
@@ -67,7 +69,13 @@ export function networkRows({
     for (const p of people) {
       const items = p.connections || [];
       if (!p.peerId && !items.length) continue;
-      const last = items.map((c) => activity(c, account, previews, now)).sort((a, b) => b.at - a.at)[0];
+      const updates = items.map((c) => activity(c, account, previews, now));
+      const relationship = friendRelation(friends, p.peerId);
+      const request = relationship === "incoming" || relationship === "outgoing"
+        ? friends[relationship].find(row => row.peer_account_id === p.peerId) : null;
+      if (request) updates.push({at:stamp(request), tone:relationship,
+        text:(relationship === "incoming" ? "[好友申请] " : "[已发申请] ") + (request.note || p.peerId)});
+      const last = updates.sort((a, b) => b.at - a.at)[0];
       rows.push({
         id: p.id,
         action: p.peerId ? "chat" : "channel",
@@ -75,10 +83,11 @@ export function networkRows({
         avatar: p.peerId ? "person" : "invite",
         initial: contactInitial(p.peerId),
         at: last?.at || 0,
-        text: last?.text || "暂无活跃连接",
+        text: last?.text || (relationship === "friend" ? "暂无聊天记录" : "暂无活跃连接"),
         tone: last?.tone,
         unread: items.some((c) => unread.has(c.channel_id)),
-        pending: items.filter((c) => channelStatus(c, account.account_id, now).tone === "incoming").length,
+        pending: Number(relationship === "incoming") + items.filter(c =>
+          (!friends?.supported || c.channel_kind !== "direct") && channelStatus(c, account.account_id, now).tone === "incoming").length,
       });
     }
     for (const p of pairs) {
@@ -197,24 +206,29 @@ function rowHtml(r, state, address = false) {
 export function networkListHtml(rows, state) {
   const query = (state.query || "").trim().toLocaleLowerCase();
   const visible = rows.filter((r) => !query || (r.title + " " + r.text).toLocaleLowerCase().includes(query));
-  if (state.subtab !== "contacts")
-    return (
+  if (state.subtab !== "contacts") {
+    const selected = ["superAgent","super-agent"].includes(state.selected?.kind);
+    const pinned = '<button type="button" class="net-row net-super-agent" data-net-action="super-agent"' +
+      (selected ? ' aria-current="true"' : '') + '><span class="net-avatar"><img src="/icons/mesh.svg" width="24" height="24" alt=""></span>' +
+      '<span class="net-copy"><strong>Super Agent</strong></span></button>';
+    return pinned + (
       visible.map((r) => rowHtml(r, state)).join("") ||
       '<div class="net-empty">' +
         (query ? "没有匹配的聊天" : state.account?.configured ? "暂无消息" : "暂无本机群聊") +
         "</div>"
     );
+  }
   let html = state.account?.configured
     ? '<div class="net-address-actions">' +
       button("pending", "<span>待处理邀请</span>" + badge(rows.reduce((n, r) => n + r.pending, 0))) +
       '<div class="net-links">' +
-      button("invite", "添加联系人") +
+      button("invite", state.friends?.supported ? "添加好友" : "添加联系人") +
       button("pair", "生成口令") +
       button("join", "加入连接") +
       "</div></div>"
     : "";
   for (const [permanent, label] of [
-    [true, "长期联系人"],
+    [true, state.friends?.supported ? "好友" : "长期联系人"],
     [false, "临时联系人"],
   ]) {
     const members = visible
@@ -306,6 +320,7 @@ export function mountNetworkSidebar({ onAction }) {
         return;
       }
       for (const b of menu.querySelectorAll("[data-cloud-only]")) b.hidden = !state.account?.configured;
+      menu.querySelector('[data-net-action="invite"]').textContent = state.friends?.supported ? "添加好友" : "添加联系人 / 邀请";
       for (const b of nav.querySelectorAll("button"))
         b.setAttribute("aria-pressed", String(b.dataset.netId === (state.subtab || "messages")));
       const rows = networkRows(state);

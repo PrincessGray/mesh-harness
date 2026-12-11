@@ -45,10 +45,10 @@ export function connectMesh({env=process.env,launch=spawn}={}){
       child.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n",e=>{if(e)fail(e);});
     });
   }
-  async function call(name,args,signal){
+  async function call(name,args,signal,sessionId){
     await (ready||start());
     const deadline=AbortSignal.timeout((Math.min(3600,Math.max(10,Number(args.timeout_sec)||900))+20)*1000);
-    const result=await request("tools/call",{name,arguments:args},signal?AbortSignal.any([signal,deadline]):deadline);
+    const result=await request("tools/call",{name,arguments:args,...(sessionId && {_meta:{dsh_session_id:sessionId}})},signal?AbortSignal.any([signal,deadline]):deadline);
     const body=JSON.parse(result.content[0].text);
     if(result.isError)throw Error(body.error||"Mesh Harness 调用失败");
     return body;

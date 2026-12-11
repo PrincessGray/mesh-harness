@@ -1,6 +1,8 @@
 import { escapeHtml as esc } from "./markdown.mjs";
 import { channelState, channelStatus, contactInitial } from "./connections.mjs";
 
+import { autoConnectAllowed, friendRelation } from "./friends.mjs";
+
 const statusPriority = { incoming: 0, active: 1, outgoing: 2, neutral: 3 };
 const modes = { chat: "问答", task: "任务", cowork: "协作", handoff: "交接" };
 const stamp = c => Date.parse(c.updated_at || c.created_at) || 0;
@@ -64,22 +66,44 @@ export function managedSessions(person, accountId, getPair) {
   return list.length ? list.map(c=>channelLine(c,accountId,getPair,"managed")).join("") : '<p class="empty-note">暂无会话连接</p>';
 }
 
-export function contactDetailsMarkup(peerId) {
+export function peerActionsMarkup(peer, directory, config, permanent = false) {
+  const button = (name, label, attrs = "") => '<button type="button" class="btn" data-peer-action="' + name + '"' + attrs + '>' + label + '</button>';
+  let controls = '';
+  if (directory?.supported) {
+    const relation = friendRelation(directory, peer);
+    if (relation === "friend") controls = button("friend-remove","解除好友");
+    else if (relation === "incoming") controls = button("friend-accept","同意好友") + button("friend-reject","拒绝");
+    else if (relation === "outgoing") controls = button("friend-reject","已发申请（撤回）");
+    else controls = button("friend-request","加好友");
+  } else if (!directory || directory.supported === false) {
+    controls = button("permanent",permanent ? "取消长期" : "设为长期",' id="peerType" aria-pressed="'+String(permanent)+'"');
+  }
+  if (config?.enabled) {
+    controls += '<button type="button" class="conn-auto-switch" role="switch" aria-checked="' +
+      autoConnectAllowed(config,directory,peer) + '" data-peer-action="toggle-auto"><span class="switch-track" aria-hidden="true"></span>允许自动建连</button>';
+  }
+  return controls;
+}
+
+export function contactDetailsMarkup(peerId, directory, config, permanent = false) {
   return '<header class="conn-head conn-profile-head"><div class="conn-heading">' +
     '<span class="avatar-circle contact-avatar" aria-hidden="true">' + esc(contactInitial(peerId)) + '</span>' +
     '<h2 id="connectionTitle" dir="auto">' + esc(peerId) + '</h2></div></header>' +
     '<div class="conn-profile-body"><div class="net-actions conn-profile-actions">' +
     '<button type="button" id="contactChat" class="btn btn-primary" data-peer-action="chat">发消息</button>' +
-    '<button type="button" id="peerType" class="btn" data-peer-action="permanent" aria-pressed="false">设为长期</button></div>' +
+    '<span class="conn-peer-controls" id="peerActions">' + peerActionsMarkup(peerId,directory,config,permanent) + '</span></div>' +
     '<div class="net-section-heading"><h3>Agent 会话连接</h3>' +
     '<button type="button" id="detailNewChannel" class="btn" data-peer-action="new">＋ 新建 Agent 连接</button></div>' +
     '<div id="peerConnections"></div><div class="conn-error" role="status"></div></div>';
 }
 
-export function pendingInvitations(channels, rooms, accountId) {
+export function pendingInvitations(channels, rooms, accountId, directory) {
   if (!accountId) return [];
   return [
-    ...channels.filter(c=>channelStatus(c,accountId).tone === "incoming").map(c=>({
+    ...(directory?.supported ? directory.incoming : []).map(row=>({
+      type:"friend", id:row.peer_account_id, title:row.peer_account_id, note:row.note, kind:"好友申请", time:stamp(row),
+    })),
+    ...channels.filter(c=>(!directory?.supported || c.channel_kind !== "direct") && channelStatus(c,accountId).tone === "incoming").map(c=>({
       type:"channel", id:c.channel_id, title:c.initiator_id, note:c.note, kind:c.channel_kind === "direct" ? "联系人邀请" : "Agent 连接邀请", time:stamp(c),
     })),
     ...rooms.filter(r=>r.scope === "cloud" && r.my_status === "pending").map(r=>({
@@ -92,5 +116,6 @@ export function pendingListHtml(items) {
   if (!items.length) return '<p class="empty-note">暂无待处理邀请</p>';
   return items.map(item=>'<article class="net-connection" data-invite-type="'+item.type+'" data-invite-id="'+esc(item.id)+'">' +
     '<div class="net-connection-copy"><strong>'+esc(item.title)+'</strong><small>'+esc(item.kind)+'</small>'+(item.note ? '<span>'+esc(item.note)+'</span>' : '')+
-    '</div><div class="net-actions">'+action("accept","接受",true)+action("revoke","拒绝")+action("view","查看")+'</div></article>').join("");
+    '</div><div class="net-actions">'+action("accept",item.type === "friend" ? "同意" : "接受",true)+action("revoke","拒绝")+
+    (item.type === "friend" ? "" : action("view","查看"))+'</div></article>').join("");
 }

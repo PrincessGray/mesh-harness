@@ -10,6 +10,9 @@ import { callCloudHub, routedTurnStatus, channelScope, listAgentChannels, accept
 import { createPairHost } from "../cloud/pair.mjs";
 import { createGroups } from "../core/groups.mjs";
 import { createCloudSseReceiver } from "../cloud/sse.mjs";
+import { createSuperAgent } from "../core/super-agent.mjs";
+import { createNetworkManager, MANAGE_NETWORK_TOOL } from "../cloud/manage-network.mjs";
+import { friendAction, hubCapabilities, listFriends } from "../cloud/routing.mjs";
 
 async function readJsonBody(req, limit = 2 * 1024 * 1024) {
   const chunks = [];
@@ -32,7 +35,7 @@ function sendJson(res, status, data, raw = false) {
   res.end(JSON.stringify(result, null, 2));
 }
 
-export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, server = http.createServer(), dataDir, resumePairs = false, restartHost = defaultRestartHost }) {
+export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, server = http.createServer(), dataDir, superAgentConfigPath, resumePairs = false, restartHost = defaultRestartHost }) {
   const restarting = new Map();
   // HTTP MCP hosts without native identity can use a credential issued for one
   // canonical session by the local administrator. The shared /mcp endpoint
@@ -83,11 +86,16 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
   }
   const pairHost = () => pairs ??= createPairHost({bridge,dataDir});
   const groupStore = () => groups ??= createGroups({bridge,dataDir,currentUser:() => knownUser() || "local",resume:resumePairs});
+  const superAgent = createSuperAgent({
+    bridge, configPath:superAgentConfigPath,
+    runNetworkAction:(scope, args) => manageNetwork(scope, args),
+  });
+  const manageNetwork = createNetworkManager({bridge, superAgent, pairHost, guestOwner, getConfig:getCloudHubConfig});
   if (resumePairs) { pairHost().start(); groupStore(); }
   server.once("close", () => { pairs?.close(); groups?.close(); });
   const dashboardStreams = new Set();
   const cloudSse = enableCloudSse ? createCloudSseReceiver({
-    getConfig:getCloudHubConfig, bridge, onLog:m => console.error(m),
+    getConfig:getCloudHubConfig, bridge, superAgent, onLog:m => console.error(m),
     enableGroups:true,
     onChannelsChanged(kind="channels", update={}) {
       for (const res of dashboardStreams) {
@@ -164,8 +172,8 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
           return res.end();
         }
         const sessionId = req.headers["mcp-session-id"] || `mesh_${crypto.randomBytes(8).toString("hex")}`;
-        const sendRpc = (payload) => {
-          res.writeHead(200, {
+        const sendRpc = (payload, status = 200) => {
+          res.writeHead(status, {
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": "no-store",
             "Mcp-Session-Id": sessionId,
@@ -182,14 +190,16 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
           });
         }
         if (rpc.method === "ping") return sendRpc({ result: {} });
-        if (rpc.method === "tools/list") return sendRpc({ result: { tools: TOOLS } });
+        if (rpc.method === "tools/list") return sendRpc({ result: { tools: callerTools() } });
         if (rpc.method === "tools/call") {
           try {
             const name = rpc.params?.name;
             const args = rpc.params?.arguments || {};
             const scope = mcpScope(args);
             let result;
-            if (name === "list_channels") result = await listAgentChannels(scope,args.include_expired);
+            if (name === "manage_network") result = await manageForCaller(args);
+            else if (isSuperAgentCaller()) throw Object.assign(Error("专属会话请使用 manage_network"), {status:403});
+            else if (name === "list_channels") result = await listAgentChannels(scope,args.include_expired);
             else if (name === "list_threads") result = await listRoutedThreads(bridge, args.channel, args, scope);
             else if (name === "create_thread") result = await createForCaller(args);
             else if (name === "read_thread") result = await bridge.readThread(args);
@@ -203,17 +213,17 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
             else throw new Error(`未知工具: ${name}`);
             return sendRpc({
               result: {
-                content: [{ type: "text", text: JSON.stringify(formatMcpResult(name, result, args), null, 2) }],
+                content: [{ type: "text", text: JSON.stringify(name === "manage_network" ? result : formatMcpResult(name, result, args), null, 2) }],
                 isError: false,
               },
             });
           } catch (err) {
             return sendRpc({
               result: {
-                content: [{ type: "text", text: JSON.stringify({ error: err.message || String(err) }) }],
+                content: [{ type: "text", text: JSON.stringify({ error: err.message || String(err), status:err.status }) }],
                 isError: true,
               },
-            });
+            }, err.status === 403 && (["manage_network","send_message"].includes(rpc.params?.name) || isSuperAgentCaller()) ? 403 : 200);
           }
         }
         return sendRpc({ error: { code: -32601, message: `Method not found: ${rpc.method}` } });
@@ -225,6 +235,34 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
           return sendJson(res, 401, { error: "unauthorized" });
         }
       }
+
+      if (pathname === "/api/mcp/tools" && req.method === "GET")
+        return sendJson(res, 200, {tools:callerTools()}, true);
+      if (pathname === "/api/mcp/manage-network" && req.method === "POST")
+        return sendJson(res, 200, await manageForCaller(await readJsonBody(req)), true);
+      if (isSuperAgentCaller()) return sendJson(res, 403, {error:"专属会话请使用 manage_network"});
+
+      if (pathname === "/api/super-agent/config" && req.method === "GET") {
+        const capabilities = await hubCapabilities().catch(() => ({direct_super_agent:false, friends:false, instant_direct:false}));
+        return sendJson(res, 200, {...await superAgent.describe(), capabilities}, true);
+      }
+      if (pathname === "/api/super-agent/config" && req.method === "POST")
+        return sendJson(res, 200, await superAgent.configure(await readJsonBody(req)), true);
+      if (pathname === "/api/super-agent/send" && req.method === "POST") {
+        const {message} = await readJsonBody(req);
+        return sendJson(res, 200, await superAgent.send(message), true);
+      }
+      if (pathname === "/api/super-agent/rollover" && req.method === "POST")
+        return sendJson(res, 200, await superAgent.rollover(), true);
+      if (pathname === "/api/friends" && req.method === "GET")
+        return sendJson(res, 200, await listFriends(), true);
+      if (pathname === "/api/friends/request" && req.method === "POST") {
+        const {peer_account_id, note} = await readJsonBody(req);
+        return sendJson(res, 200, await friendAction("request", peer_account_id, note), true);
+      }
+      const friend = /^\/api\/friends\/([^/]+)(?:\/(accept|reject))?$/.exec(pathname);
+      if (friend && ((friend[2] && req.method === "POST") || (!friend[2] && req.method === "DELETE")))
+        return sendJson(res, 200, await friendAction(friend[2] ?? "remove", decodeURIComponent(friend[1])), true);
 
       if (pathname === "/api/host-restarts" && req.method === "GET") {
         return sendJson(res, 200, {pending:bridge.listHostRestarts?.() ?? []}, true);
@@ -414,19 +452,41 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         const encoded = Buffer.from(JSON.stringify({source_harness:caller.harness,source_thread:caller.thread})).toString("base64url");
         return sendJson(res,201,{session_token:encoded + "." + sessionKey(encoded)},true);
       }
+      function pinnedCaller() {
+        const auth = req.headers.authorization;
+        const trusted = Boolean(token && auth === `Bearer ${token}`);
+        if (trusted && req.headers["x-mesh-native-source"] !== undefined) {
+          try { return JSON.parse(Buffer.from(req.headers["x-mesh-native-source"], "base64url").toString("utf8")); }
+          catch { return null; }
+        }
+        return credentialCaller(trusted ? req.headers["x-mesh-session-key"] : auth?.replace(/^Bearer /, ""));
+      }
+      function pinnedScope() {
+        const caller = pinnedCaller();
+        return caller?.source_harness && caller.source_thread
+          ? {harness:caller.source_harness, thread_id:caller.source_thread} : null;
+      }
+      function isSuperAgentCaller() {
+        const scope = pinnedScope();
+        return scope && superAgent.matches(scope);
+      }
+      function callerTools() {
+        return isSuperAgentCaller() ? [MANAGE_NETWORK_TOOL] : TOOLS;
+      }
+      async function manageForCaller(args) {
+        const scope = pinnedScope();
+        if (!scope || !superAgent.matches(scope) ||
+            (args.source_harness != null && args.source_harness !== scope.harness) ||
+            (args.source_thread != null && args.source_thread !== scope.thread_id))
+          throw Object.assign(Error("仅当前已绑定的 Super Agent 专属会话可以管理组网"), {status:403});
+        return manageNetwork(scope, args);
+      }
       function mcpScope(args) {
         const auth = req.headers.authorization;
         const trustedHost = Boolean(token && auth === `Bearer ${token}`);
         const native = req.headers["x-mesh-native-source"];
         const sessionKey = req.headers["x-mesh-session-key"];
-        if (trustedHost && native !== undefined) {
-          let caller;
-          try { caller = JSON.parse(Buffer.from(native,"base64url").toString("utf8")); } catch {}
-          return channelScope(bridge,args,caller);
-        }
-        if (trustedHost && sessionKey === undefined)
-          return channelScope(bridge,args,null,{allowDeclaredSource:true});
-        return channelScope(bridge,args,credentialCaller(trustedHost ? sessionKey : auth?.replace(/^Bearer /,"")));
+        return channelScope(bridge, args, pinnedCaller(), {allowDeclaredSource:trustedHost && native === undefined && sessionKey === undefined});
       }
       async function createForCaller(args) {
         const auth = req.headers.authorization;
