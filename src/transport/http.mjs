@@ -4,15 +4,16 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { forDisplay, formatMcpResult } from "../core/addresses.mjs";
 import { defaultRestartHost } from "../setup.mjs";
-import { TOOLS } from "../mesh-tool-definitions.mjs";
+import { remoteHost, TOOLS } from "../mesh-tool-definitions.mjs";
 import { getCloudHubConfig, setCloudHubConfig, clearCloudHubConfig } from "../cloud/config.mjs";
-import { callCloudHub, routedTurnStatus, channelScope, listAgentChannels, acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, channelFile, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
+import { callCloudHub, callRemoteHost, routedTurnStatus, channelScope, listAgentChannels, acceptChannel, reactivateChannel, revokeChannel, joinChannel, setChannelThreads, channelBindings, createChannelInvite, channelMessages, channelFile, cloudIdentity, listChannels, listRoutedThreads, routeMessage } from "../cloud/routing.mjs";
 import { createPairHost } from "../cloud/pair.mjs";
 import { createGroups } from "../core/groups.mjs";
 import { createCloudSseReceiver } from "../cloud/sse.mjs";
 import { createSuperAgent } from "../core/super-agent.mjs";
 import { createNetworkManager, MANAGE_NETWORK_TOOL } from "../cloud/manage-network.mjs";
-import { friendAction, hubCapabilities, listFriends } from "../cloud/routing.mjs";
+import { friendAction, listFriends } from "../cloud/routing.mjs";
+import { createFullAccessManager } from "../cloud/full-access.mjs";
 
 async function readJsonBody(req, limit = 2 * 1024 * 1024) {
   const chunks = [];
@@ -91,6 +92,7 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
     runNetworkAction:(scope, args) => manageNetwork(scope, args),
   });
   const manageNetwork = createNetworkManager({bridge, superAgent, pairHost, guestOwner, getConfig:getCloudHubConfig});
+  const fullAccess = createFullAccessManager({superAgent,knownUser});
   if (resumePairs) { pairHost().start(); groupStore(); }
   server.once("close", () => { pairs?.close(); groups?.close(); });
   const dashboardStreams = new Set();
@@ -196,11 +198,17 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
             const name = rpc.params?.name;
             const args = rpc.params?.arguments || {};
             const scope = mcpScope(args);
+            const host = remoteHost(args);
+            const canAccessHosts = Boolean(token && req.headers.authorization === "Bearer " + token) || Boolean(pinnedScope());
             let result;
             if (name === "manage_network") result = await manageForCaller(args);
             else if (isSuperAgentCaller()) throw Object.assign(Error("专属会话请使用 manage_network"), {status:403});
+            else if (host) {
+              if (!canAccessHosts) throw Object.assign(Error("远程主机操作需要本机凭据"),{status:403});
+              result = await callRemoteHost(host,name,args);
+            }
             else if (name === "list_channels") result = await listAgentChannels(scope,args.include_expired);
-            else if (name === "list_threads") result = await listRoutedThreads(bridge, args.channel, args, scope);
+            else if (name === "list_threads") result = await listRoutedThreads(bridge, args.channel, args, scope,canAccessHosts);
             else if (name === "create_thread") result = await createForCaller(args);
             else if (name === "read_thread") result = await bridge.readThread(args);
             else if (name === "send_message") {
@@ -223,7 +231,8 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
                 content: [{ type: "text", text: JSON.stringify({ error: err.message || String(err), status:err.status }) }],
                 isError: true,
               },
-            }, err.status === 403 && (["manage_network","send_message"].includes(rpc.params?.name) || isSuperAgentCaller()) ? 403 : 200);
+            }, err.status === 403 && (["manage_network","send_message"].includes(rpc.params?.name) ||
+              rpc.params?.arguments?.host || String(rpc.params?.arguments?.channel).startsWith("host:") || isSuperAgentCaller()) ? 403 : 200);
           }
         }
         return sendRpc({ error: { code: -32601, message: `Method not found: ${rpc.method}` } });
@@ -242,10 +251,18 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         return sendJson(res, 200, await manageForCaller(await readJsonBody(req)), true);
       if (isSuperAgentCaller()) return sendJson(res, 403, {error:"专属会话请使用 manage_network"});
 
-      if (pathname === "/api/super-agent/config" && req.method === "GET") {
-        const capabilities = await hubCapabilities().catch(() => ({direct_super_agent:false, friends:false, instant_direct:false}));
-        return sendJson(res, 200, {...await superAgent.describe(), capabilities}, true);
+      if (pathname === "/api/full-access" && req.method === "GET")
+        return sendJson(res, 200, await fullAccess.list(), true);
+      const grant = /^\/api\/full-access\/([^/]+)$/.exec(pathname);
+      if (grant && (req.method === "POST" || req.method === "DELETE")) {
+        const peer = decodeURIComponent(grant[1]);
+        const result = req.method === "POST"
+          ? await fullAccess.grant(peer,await readJsonBody(req))
+          : await fullAccess.remove(peer,{direction:url.searchParams.get("direction") ?? "granted"});
+        return sendJson(res, 200, result, true);
       }
+      if (pathname === "/api/super-agent/config" && req.method === "GET")
+        return sendJson(res, 200, await fullAccess.describe(), true);
       if (pathname === "/api/super-agent/config" && req.method === "POST")
         return sendJson(res, 200, await superAgent.configure(await readJsonBody(req)), true);
       if (pathname === "/api/super-agent/send" && req.method === "POST") {
@@ -261,8 +278,25 @@ export function createBridgeHttpServer({ bridge, token, enableCloudSse = false, 
         return sendJson(res, 200, await friendAction("request", peer_account_id, note), true);
       }
       const friend = /^\/api\/friends\/([^/]+)(?:\/(accept|reject))?$/.exec(pathname);
-      if (friend && ((friend[2] && req.method === "POST") || (!friend[2] && req.method === "DELETE")))
-        return sendJson(res, 200, await friendAction(friend[2] ?? "remove", decodeURIComponent(friend[1])), true);
+      if (friend?.[2] && req.method === "POST")
+        return sendJson(res, 200, await friendAction(friend[2], decodeURIComponent(friend[1])), true);
+      if (friend && !friend[2] && req.method === "DELETE")
+        return sendJson(res, 200, await fullAccess.remove(decodeURIComponent(friend[1]),{unfriend:true}), true);
+
+      const remote = /^\/api\/remote\/([^/]+)\/(threads|send|threads\/([^/]+)\/messages|turns\/([^/]+))$/.exec(pathname);
+      if (remote) {
+        const peer = decodeURIComponent(remote[1]);
+        const query = Object.fromEntries(url.searchParams);
+        const invoke = async (op, args) => sendJson(res,200,await callRemoteHost(peer,op,args),true);
+        if (req.method === "GET") {
+          if (remote[2] === "threads") return await invoke("list_threads",query);
+          if (remote[3]) return await invoke("read_thread",{...query,thread:decodeURIComponent(remote[3])});
+          if (remote[4]) return await invoke("get_turn_status",{turn_id:decodeURIComponent(remote[4])});
+        }
+        if (req.method === "POST" && ["send","threads"].includes(remote[2]))
+          return await invoke(remote[2] === "send" ? "send_message" : "create_thread",await readJsonBody(req));
+        return sendJson(res,405,{error:"不支持的远程操作"});
+      }
 
       if (pathname === "/api/host-restarts" && req.method === "GET") {
         return sendJson(res, 200, {pending:bridge.listHostRestarts?.() ?? []}, true);

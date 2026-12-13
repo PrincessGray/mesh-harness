@@ -715,6 +715,9 @@
   <link rel="stylesheet" href="/ui/connection-sidebar.css">
   <link rel="stylesheet" href="/ui/splitters.css">
   <link rel="stylesheet" href="/ui/breadcrumbs.css">
+  <link rel="stylesheet" href="/ui/full-access.css">
+  <link rel="stylesheet" href="/ui/access-dialog.css">
+  <link rel="stylesheet" href="/ui/access-panels.css">
   <script type="module" src="/ui/splitters.mjs"></script>
 </head>
 <body>
@@ -766,6 +769,8 @@
       </div>
       <!-- External Tab -->
       <div class="sidebar-body" id="paneExternal" hidden>
+        <nav id="hostPicker" aria-label="选择主机" hidden></nav>
+        <section id="remoteBanner" class="remote-banner" aria-label="远程主机" hidden></section>
         <div class="pill-row" id="harnessFilters">
           <button class="filter-pill" data-h="all">最近</button>
           <button class="filter-pill" data-h="codex">Codex</button>

@@ -1,3 +1,5 @@
+import { remoteHost } from "../mesh-tool-definitions.mjs";
+
 export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const MAX_TITLE_LENGTH = 80;
 const titleKey = value => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -48,7 +50,7 @@ export function forDisplay(value,{pathOnly=false}={}) {
   if (Array.isArray(value)) return value.map(item=>forDisplay(item,{pathOnly}));
   if (!value || typeof value !== "object") return value;
   const out = {...value};
-  if (out.thread_id && !out.needs_id && !(out.status === "created" && out.native_turn_id)) delete out.thread_id;
+  if (out.thread_id && !out.remote && !out.needs_id && !(out.status === "created" && out.native_turn_id)) delete out.thread_id;
   if (out.source?.thread) {
     out.source = {harness:out.source.harness,title:out.route?.from?.label || out.source.title || "历史来源"};
   }
@@ -69,7 +71,13 @@ export function forDisplay(value,{pathOnly=false}={}) {
 
 
 export function formatMcpResult(name, value, args = {}) {
-  const d = forDisplay(value, { pathOnly: args?.path_only === true });
+  const host = remoteHost(args);
+  const marker = host ? {host, channel:"host:" + host, remote:true} : {};
+  if (host && value && typeof value === "object") {
+    value = {...value, ...marker};
+    if (Array.isArray(value.threads)) value.threads = value.threads.map(row => ({...row, ...marker}));
+  }
+  const d = forDisplay(value, { pathOnly: !host && args?.path_only === true });
   if (name === "send_message" && d && typeof d === "object") {
     const failed = ["failed", "aborted", "delivery_uncertain"].includes(d.status);
     if (d.channel_id) {
@@ -83,7 +91,8 @@ export function formatMcpResult(name, value, args = {}) {
       return out;
     }
     const out = {
-      ok: !failed,
+      ...marker,
+      ok: d.ok !== false && !failed,
       turn_id: d.turn_id,
       status: d.status,
       target: `${d.harness || args?.harness || "codex"} / ${d.target_title || d.title || args?.thread || ""}`.trim(),

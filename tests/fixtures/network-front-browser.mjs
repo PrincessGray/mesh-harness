@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export function networkFrontFixture({modern,configured,thread,alternate,channels,histories,human,channel}) {
+export function networkFrontFixture({modern,configured,thread,alternate,channels,histories,human,channel,fullAccess = false}) {
   const config = {
     enabled:false,harnessId:"codex",threadId:null,privateSessions:[],autoAcceptPeers:{},
     compressEpoch:0,lastInjectedLedgerVersion:0,
@@ -19,7 +19,7 @@ export function networkFrontFixture({modern,configured,thread,alternate,channels
     histories.ch_oldchat=[human(1,"luna","上次的访谈记录还在这里。",120)];
   }
   const active = () => ({...config,bound:!!config.threadId,routing_count:2-config.privateSessions.length,
-    capabilities:{direct_super_agent:modern&&configured,friends:modern&&configured,instant_direct:modern&&configured}});
+    capabilities:{full_access:fullAccess,direct_super_agent:modern&&configured,friends:modern&&configured,instant_direct:modern&&configured}});
   function createWindow() {
     config.threadId="qa-front-"+config.harnessId+"-"+config.compressEpoch;
     history.set(config.threadId,[]);

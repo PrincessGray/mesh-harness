@@ -1,9 +1,12 @@
+import {verifyAccess} from "./full-access.mjs";
+import {executePublicOperation, whileGranted} from "./remote-access.mjs";
 import {getCloudHubConfig} from "./config.mjs";
 import {
   callCloudHub, channelBindings, cloudIdentity, createChannelInvite, friendAction, hubCapabilities,
   listChannels, listFriends, peerAutoConnect, postDirectAgentMessage,
 } from "./routing.mjs";
 
+const workActions = {read_thread:"read_thread",send_work:"send_message",create_work:"create_thread",turn_status:"get_turn_status"};
 const textField = {type:"string"};
 const threadField = {
   type:"object", required:["harness"], additionalProperties:false,
@@ -14,13 +17,16 @@ const threadField = {
 };
 export const MANAGE_NETWORK_TOOL = {
   name:"manage_network",
-  description:"专属组网前台。status 查看好友、邀请、连接与公开会话。create_connection 用 threads 绑定本机工作会话；respond_connection 使用 operation=accept/bind/revoke/reactivate，可带 initial_message。direct_message 使用 peer_account_id 与 message。",
+  description:"专属组网前台。status 查看好友、邀请、连接与公开会话。create_connection 用 threads 绑定本机工作会话；respond_connection 使用 operation=accept/bind/revoke/reactivate，可带 initial_message。direct_message 使用 peer_account_id 与 message。完全权限轮次可使用 read_thread、send_work、create_work、turn_status 操作公开会话。",
   inputSchema:{
     type:"object", required:["action"], additionalProperties:false,
     properties:{
-      action:{type:"string",enum:["status","create_connection","respond_connection","direct_message","pair_code","manage_group","friend"]},
+      action:{type:"string",enum:["status","create_connection","respond_connection","direct_message","pair_code","manage_group","friend",...Object.keys(workActions)]},
       operation:{type:"string",enum:["accept","bind","revoke","reactivate","create","join","request","reject"]},
       peer_account_id:textField, channel_id:textField, room_id:textField,
+      harness:threadField.properties.harness, thread:textField, turn_id:textField, cwd:textField, model:textField,
+      wait:{type:"boolean"}, wake:{type:"boolean"}, timeout_sec:{type:"integer",minimum:1},
+      limit:{type:"integer",minimum:1}, before:{type:"integer"}, start:{type:"integer"}, query:textField,
       mode:{type:"string",enum:["chat","task","handoff","cowork"]}, ttl_sec:{type:"integer",minimum:0},
       threads:{type:"array",items:threadField,maxItems:12}, title:textField, note:textField, message:textField,
       initial_message:textField, token:textField, invite_accounts:{type:"array",items:textField},
@@ -41,22 +47,36 @@ function groupSummary(room) {
 
 export function createNetworkManager({bridge, superAgent, getConfig = getCloudHubConfig, pairHost, guestOwner}) {
   async function manage(scope, args = {}) {
-    const source = typeof scope === "function" ? await scope() : scope;
     const ctx = superAgent.activeContext();
+    const source = typeof scope === "function" ? await scope() : scope;
     if (!superAgent.matches(source) || !ctx || !["owner","remote"].includes(ctx.origin))
       throw denied("仅限已启用的 Super Agent 专属会话在授权轮次使用");
     const cfg = getConfig();
     if (!cfg) throw bad("请先配置云端账号");
     const remote = ctx.origin === "remote";
+    const full = remote && ctx.full_access === true;
+    const restricted = remote && !full;
+    const signal = ctx.signal;
+    if (remote && (args.action === "friend" || ["privateSessions","fullAccessPeers","full_access","autoAcceptPeers"].some(k => Object.hasOwn(args,k))))
+      throw denied("远端不能修改好友或安全配置");
     function checkContext() {
       const current = getConfig();
-      if (!superAgent.matches(source) || superAgent.activeContext() !== ctx || current?.url !== cfg.url ||
+      if (signal?.aborted || (full && !superAgent.hasFullAccess(ctx.peer_account_id,ctx)) ||
+          !superAgent.matches(source) || superAgent.activeContext() !== ctx || current?.url !== cfg.url ||
           current?.token !== cfg.token || (ctx.hub_url && ctx.hub_url !== cfg.url))
         throw denied("当前会话、轮次或云端账号已变化");
     }
     const me = await cloudIdentity(cfg);
     if (ctx.account_id && ctx.account_id !== me) throw denied("云端账号已切换");
     checkContext();
+    if (full) {
+      await verifyAccess({superAgent,peer:ctx.peer_account_id,scope:{url:cfg.url,account_id:me},config:cfg,signal});
+      checkContext();
+    }
+    if (Object.hasOwn(workActions,args.action)) {
+      if (!full) throw denied("工作会话操作需要完全权限");
+      return executePublicOperation({op:workActions[args.action],params:args,superAgent,bridge,check:checkContext});
+    }
     if (args.action === "status") {
       const [directory, channels, groups, publicThreads] = await Promise.all([
         listFriends(cfg), listChannels(true,cfg), callCloudHub("/v1/groups",{},cfg).catch(error => {
@@ -65,7 +85,7 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
         }), superAgent.listPublicThreads(),
       ]);
       checkContext();
-      const visible = peer => !remote || peer === ctx.peer_account_id;
+      const visible = peer => !restricted || peer === ctx.peer_account_id;
       const autoConnect = peer => peerAutoConnect(superAgent.getConfig(),directory,peer);
       const withPolicy = rows => rows.filter(f => visible(f.peer_account_id))
         .map(f => ({...f, auto_connect:autoConnect(f.peer_account_id)}));
@@ -88,10 +108,10 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
         friends, incoming, outgoing,
         pending_connections:sessions.filter(ch => ch.status === "pending" && ch.initiator_id !== me),
         connections:sessions.slice(0,50), public_threads:publicThreads,
-        group_invitations:remote ? [] : groups.rooms.filter(room => room.my_status === "pending").map(groupSummary),
+        group_invitations:restricted ? [] : groups.rooms.filter(room => room.my_status === "pending").map(groupSummary),
       };
     }
-    if (remote) {
+    if (restricted) {
       const allowedAction = args.action === "create_connection" ||
         (args.action === "respond_connection" && ["accept","bind"].includes(args.operation));
       if (!allowedAction || ctx.auto_connect !== true || !ctx.peer_account_id)
@@ -126,7 +146,7 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
         checkContext();
         const {harness,title} = input[i];
         const fresh = await bridge.createThread({harness, title, wait:true, wake_on_return:false, open_desktop:false,
-          message:"这是组网协作工作会话。请等待频道中的第一条协作消息。"});
+          message:"这是组网协作工作会话。请等待频道中的第一条协作消息。"},checkContext);
         if (!fresh?.thread_id || fresh.wait_timed_out || ["failed","aborted","delivery_uncertain"].includes(fresh.status))
           throw Object.assign(Error("新工作会话尚未确认，未绑定频道"), {status:409});
         superAgent.assertPublicThread(harness, fresh.thread_id);
@@ -137,7 +157,7 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
     }
     const peerFor = value => {
       const peer = required(value,"peer_account_id");
-      if (peer === me || (remote && peer !== ctx.peer_account_id)) throw denied("本轮无权操作此联系人");
+      if (peer === me || (restricted && peer !== ctx.peer_account_id)) throw denied("本轮无权操作此联系人");
       return peer;
     };
 
@@ -145,7 +165,7 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
       const peer = peerFor(args.peer_account_id);
       const threads = await bindings(args.threads ?? [], true);
       return createChannelInvite({channel_kind:"session", peer_account_id:peer, channel_mode:args.mode ?? "cowork",
-        note:args.note, ttl_sec:args.ttl_sec, threads},cfg);
+        note:args.note, ttl_sec:args.ttl_sec, threads},cfg,signal);
     }
     if (args.action === "respond_connection") {
       const id = required(args.channel_id,"channel_id");
@@ -170,7 +190,7 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
           for (const t of old.my_threads) superAgent.assertPublicThread(t.harness,t.thread_id);
         }
         checkContext();
-        return callCloudHub(path + "/" + op,{method:"POST",body:op === "reactivate" ? {note:args.note} : null},cfg);
+        return callCloudHub(path + "/" + op,{method:"POST",signal,body:op === "reactivate" ? {note:args.note} : null},cfg);
       }
       const grants = args.threads === undefined && op === "accept"
         ? (await channelBindings(id,cfg)).my_threads : await bindings(args.threads, true);
@@ -178,12 +198,12 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
       if (initial && grants.length !== 1) throw bad("发送首条协作消息需要一个已绑定的本机会话");
       checkContext();
       const updated = await callCloudHub(path + (op === "bind" ? "/threads" : "/accept"),
-        {method:op === "bind" ? "PUT" : "POST", body:{threads:grants}},cfg);
+        {signal,method:op === "bind" ? "PUT" : "POST", body:{threads:grants}},cfg);
       if (!initial) return updated;
       checkContext();
       const {harness,thread_id} = grants[0];
       try {
-        const message = await callCloudHub(path + "/messages",{method:"POST",body:{
+        const message = await callCloudHub(path + "/messages",{method:"POST",signal,body:{
           mode:ch.channel_mode || "chat", source_thread:{harness,thread_id}, body:initial,
         }},cfg);
         return {connection:updated, message};
@@ -203,10 +223,10 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
       const caps = await hubCapabilities(cfg);
       if (!caps.direct_super_agent || !caps.instant_direct) throw bad("云端 Hub 尚不支持即时 Super Agent 直聊");
       checkContext();
-      const channel = await createChannelInvite({channel_kind:"direct", peer_account_id:peer},cfg);
+      const channel = await createChannelInvite({channel_kind:"direct", peer_account_id:peer},cfg,signal);
       if (channel.status !== "active") throw bad("直连频道尚未接通");
       checkContext();
-      return postDirectAgentMessage(channel.channel_id,{body:message,relay_hop:hop},cfg);
+      return postDirectAgentMessage(channel.channel_id,{body:message,relay_hop:hop},cfg,signal);
     }
     if (args.action === "friend") {
       if (!["request","accept","reject"].includes(args.operation)) throw bad("未知的好友操作");
@@ -216,19 +236,26 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
       const items = args.threads ?? [];
       if (!Array.isArray(items) || items.length > 1) throw bad("每个口令最多绑定一个会话");
       const [grant] = await bindings(items);
+      const checkBinding = target => {
+        checkContext();
+        if (target) {
+          if (target.harness !== grant?.harness || target.thread !== grant?.thread_id) throw denied("配对目标已变更");
+          superAgent.assertPublicThread(target.harness,target.thread);
+        }
+      };
       if (args.operation === "create") {
         if (!grant) throw bad("请选择要配对的工作会话");
         return pairHost().create({harness:grant.harness,thread:grant.thread_id,mode:args.mode,ttl_sec:args.ttl_sec,
-          title:args.title, note:args.note, hub_url:cfg.url});
+          title:args.title, note:args.note, hub_url:cfg.url},checkBinding);
       }
       if (args.operation !== "join") throw bad("未知的口令操作");
       const token = required(args.token,"token");
       if (/^inv_[\w-]+$/.test(token)) return callCloudHub("/v1/channels/join",
-        {method:"POST",body:{invite_token:token,threads:grant ? [grant] : []}},cfg);
+        {method:"POST",signal,body:{invite_token:token,threads:grant ? [grant] : []}},cfg);
       if (!/^mp_[\w-]+$/.test(token)) throw bad("请输入 mp_ 口令或 inv_ 邀请码");
       const owner = await guestOwner();
       checkContext();
-      return pairHost().join({pair_token:token,hub_url:cfg.url,my_thread:grant},owner);
+      return pairHost().join({pair_token:token,hub_url:cfg.url,my_thread:grant},owner,checkBinding);
     }
     if (args.action === "manage_group") {
       const op = args.operation;
@@ -239,9 +266,19 @@ export function createNetworkManager({bridge, superAgent, getConfig = getCloudHu
         handle:args.threads[i].handle || grant.title, display_name:args.threads[i].display_name || grant.title}));
       const path = op === "create" ? "/v1/groups" : "/v1/groups/" + args.room_id + "/accept";
       const body = op === "create" ? {title:args.title,note:args.note,invite_accounts:args.invite_accounts,agents} : {agents};
-      return groupSummary(await callCloudHub(path,{method:"POST",body},cfg));
+      return groupSummary(await callCloudHub(path,{method:"POST",signal,body},cfg));
     }
+    if (remote) throw denied("远端无权执行此操作");
     throw bad("未知的组网操作");
   }
-  return manage;
+  return (scope,args) => {
+    const ctx = superAgent.activeContext();
+    if (!ctx?.full_access || ctx.origin !== "remote") return manage(scope,args);
+    const signal = ctx.signal ?? superAgent.fullAccessSignal(ctx.peer_account_id,ctx);
+    return whileGranted(signal,async () => {
+      const result = await manage(scope,args);
+      if (signal.aborted || superAgent.activeContext() !== ctx) throw denied("本轮权限已撤销");
+      return result;
+    });
+  };
 }

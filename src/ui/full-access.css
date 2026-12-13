@@ -1,0 +1,74 @@
+:root {
+  --access-danger:#ffb6ac;
+  --access-surface:#382424;
+  --access-border:#864a44;
+  --access-fill:#ad3034;
+  --access-on-danger:#fff;
+}
+html[data-theme="light"] {
+  --access-danger:#942525;
+  --access-surface:#fff0ee;
+  --access-border:#e3b6ae;
+}
+#hostPicker {
+  display:flex;
+  flex:none;
+  gap:4px;
+  align-items:center;
+  padding:8px 12px 6px;
+  min-width:0;
+  overflow-x:auto;
+  scrollbar-width:thin;
+}
+#hostPicker button, .remote-banner button {
+  display:inline-flex;
+  justify-content:center;
+  align-items:center;
+  flex:none;
+  border:1px solid transparent;
+  font-size:12px;
+  line-height:1.5;
+  font-weight:550;
+  border-radius:7px;
+  padding:5px 9px;
+  background:transparent;
+}
+#hostPicker button { max-width:100%; gap:6px; color:var(--ink); }
+#hostPicker button span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#hostPicker button .sr-only {position:absolute; clip-path:inset(50%); width:1px; height:1px}
+#hostPicker button i {width:7px; height:7px; flex:none; border-radius:50%; background:var(--muted)}
+#hostPicker button i.online {background:var(--green)}
+#hostPicker button:hover {background:var(--hover)}
+#hostPicker button[aria-pressed="true"] {color:var(--selection-ink);background:var(--selection)}
+#hostPicker button[aria-pressed="true"] i.online {background:#a1f5d3}
+#hostPicker button:focus-visible, .remote-banner button:focus-visible {outline:2px solid var(--accent); outline-offset:1px}
+.remote-banner {
+  flex:none;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:4px 8px;
+  padding:6px 14px;
+  color:var(--access-danger);
+  background:var(--access-surface);
+  font-size:12px;
+  overflow-wrap:anywhere;
+}
+.remote-banner > div {display:flex; gap:4px; flex-wrap:wrap}
+.remote-banner button {padding:4px 6px; color:var(--access-danger); border-color:var(--access-border)}
+.remote-banner button:hover {text-decoration:underline}
+#remoteBanner {margin:0 12px; padding:10px; border:1px solid var(--access-border); border-radius:10px; gap:8px}
+#remoteBanner #newRemoteThread {width:100%; background:var(--selection); color:var(--selection-ink); border-color:transparent}
+#remoteBanner div {width:100%}
+#remoteBanner div button {flex:1; padding-inline:2px}
+#externalList .row-item .row-title {display:block}
+@media (min-width:721px) {
+  .app:has(.chat-pane .remote-banner) #remoteBanner {border:0; background:none; padding:0}
+  .app:has(.chat-pane .remote-banner) #remoteBanner :is(strong, div) {display:none}
+}
+.toast.access-toast {max-width:calc(100vw - 36px); overflow-wrap:anywhere; pointer-events:none}
+body:has(.chat-pane) .toast.access-toast {bottom:130px}
+.chat-pane:has(.remote-banner) .chat-head-sub {overflow-wrap:anywhere}
+.chat-pane:has(.remote-banner) .chat-head {min-height:52px; height:auto; padding-block:6px}
+.chat-pane:has(.remote-banner) .chat-head-left {flex:1; min-width:0}

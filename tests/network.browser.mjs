@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
+import { fullAccessFixture, inspectFullAccess } from "./fixtures/full-access-browser.mjs";
 import { networkFrontFixture, inspectNetworkFront } from "./fixtures/network-front-browser.mjs";
 import path from "node:path";
 import { createBridgeHttpServer } from "../src/transport/http.mjs";
@@ -36,7 +37,7 @@ const human = (seq, sender_id, body, minutes) => ({
   seq, msg_id:"qa-" + seq, sender_type:"human", sender_id, body, state:"delivered", created_at:stamp(minutes),
 });
 
-function fixture(configured = true, auxiliary = false, modern = false) {
+function fixture(configured = true, auxiliary = false, modern = false, fullAccess = false) {
   let restartPending = configured;
   const channels = [
     channel("draft","bob","active","校对发布清单",23),
@@ -97,10 +98,11 @@ function fixture(configured = true, auxiliary = false, modern = false) {
     ];
     reviewHistory.forEach((body,i)=>histories.ch_draft.push(human(i+4,i%2?"alice":"bob",body,48-i)));
   }
-  const front = networkFrontFixture({modern,configured,channels,histories,thread,alternate,human,channel});
+  const front = networkFrontFixture({modern,configured,channels,histories,thread,alternate,human,channel,fullAccess});
+  const access = fullAccessFixture({enabled:fullAccess,stamp});
   const handle = async route => {
     const url = new URL(route.request().url());
-    if (await front.handle(route,url)) return;
+    if (await access.handle(route,url) || await front.handle(route,url)) return;
     const parts = url.pathname.split("/").filter(Boolean);
     const send = data => route.fulfill({json:data});
     if (url.pathname === "/health") return send({service:"agent-mesh-hub",harnesses:[{online:true}],cloud_sse:configured ? {url:hub,account_id:"alice"} : {}});
@@ -162,7 +164,7 @@ function fixture(configured = true, auxiliary = false, modern = false) {
     }
     throw Error("Unhandled fixture API " + url.pathname);
   };
-  return {handle, front, append(id, fields) {
+  return {handle, front, access, append(id, fields) {
     const rows = histories[id];
     rows.push({...human(rows.length+1, "bob", "", 0), ...fields});
   }};
@@ -223,7 +225,7 @@ async function checkRow(row) {
     if(await secondary.count())await checkText(secondary.first(),"selected metadata");
   }
 }
-async function inspect(theme, width, configured = true, auxiliary = false, modern = false) {
+async function inspect(theme, width, configured = true, auxiliary = false, modern = false, fullAccess = false) {
   const context = await browser.newContext({viewport:{width,height:width === 360 ? 800 : 850}, reducedMotion:"reduce",locale:"zh-CN"});
   if (configured) await context.addInitScript(url => {
     const key = "mesh-harness.permanent-peers.v1:" + JSON.stringify([url,"alice"]);
@@ -234,7 +236,7 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
   page.on("pageerror", e => problems.push(e.message));
   page.on("console", m => {if (m.type() === "error") problems.push(m.text());});
   page.on("response", r => {if (r.status() >= 400) problems.push(r.status() + " " + r.url());});
-  const {handle,append,front} = fixture(configured,auxiliary,modern);
+  const {handle,append,front,access} = fixture(configured,auxiliary,modern,fullAccess);
   await context.route("**/*", async route => {
     const u = new URL(route.request().url());
     if (u.origin !== base) {problems.push("Unexpected external request " + u.origin);return route.abort();}
@@ -250,7 +252,7 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
   const listAction = (a,id) => page.locator("#networkList").locator(action(a,id));
   const capture = async key => {
     await page.evaluate(() => document.fonts.ready);
-    const overflow = await page.evaluate(() => [document.documentElement,...document.querySelectorAll(".sidebar,.sidebar-body,#workspace,.chat-head,.mesh-route,.route-header,.conn-head,.setup-nav,#sessionFloat,#peerConnections,#networkNav,#sendForm,#networkMenu,#connectionSidebar,#connectionLog,#connectionMentions,#connectionSidebar form,.setup-page,.setup-body,#saDialog,#saForm,#saLog,#saPrivacyList,#friendRequestForm")]
+    const overflow = await page.evaluate(() => [document.documentElement,...document.querySelectorAll(".sidebar,.sidebar-body,#workspace,.chat-head,.mesh-route,.route-header,.conn-head,.setup-nav,#sessionFloat,#peerConnections,#networkNav,#sendForm,#networkMenu,#connectionSidebar,#connectionLog,#connectionMentions,#connectionSidebar form,.setup-page,.setup-body,#saDialog,#saForm,#saLog,#saPrivacyList,#friendRequestForm,#accessDialog,#remoteBanner,#remoteCreateDialog,.access-dialog button,.access-dialog form,.access-line,.access-panel,#hostPicker")]
       .filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
       .map(el => [el.id || el.className || el.tagName,el.scrollWidth,el.clientWidth]));
     assert.deepEqual(overflow,[],theme+" "+width+" "+key+" overflow");
@@ -548,6 +550,9 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
     if ((await page.locator("html").getAttribute("data-theme")) !== theme) await page.locator("#themeBtn").click();
     assert.deepEqual(await page.locator(".tab-bar [data-tab]").evaluateAll(els => els.map(e=>e.dataset.tab)), ["external","messages"]);
     assert.equal(await page.locator("#networkNav").isVisible(),false);
+    if (fullAccess) return await inspectFullAccess({page,access,tab,listAction,workspace,panel,backToSidebar,checkText,capture,width});
+    assert.equal(await page.locator("#hostPicker").isVisible(),false);
+    assert.equal(await page.locator("#remoteBanner").isVisible(),false);
     if (modern) return await inspectNetworkFront({page,front,configured,tab,subtab,listAction,workspace,panel,backToSidebar,checkText,capture,problems,theme,width});
     if (auxiliary) return await verifyAuxiliary();
     if (configured) {
@@ -846,17 +851,21 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
 try {
   await mkdir(output,{recursive:true});
   for (const width of [1280,360]) for (const theme of ["dark","light"]) {
+    if (!process.argv.includes("--front-only")) await inspect(theme,width,true,false,true,true);
+    if (process.argv.includes("--access-only")) continue;
     await inspect(theme,width,true,false,true);
     if (!process.argv.includes("--front-only")) {
       await inspect(theme,width,true,true);
       await inspect(theme,width);
     }
   }
-  await inspect("dark",1280,false,false,true);
-  if (!process.argv.includes("--front-only")) await inspect("dark",1280,false);
+  if (!process.argv.includes("--access-only")) {
+    await inspect("dark",1280,false,false,true);
+    if (!process.argv.includes("--front-only")) await inspect("dark",1280,false);
+  }
   assert.deepEqual(problems,[]);
   console.log("Minimum rendered text contrast by role: "+JSON.stringify(Object.fromEntries([...minima].map(([k,v])=>[k,Number(v.toFixed(2))]))));
-  console.log("PASS: Super Agent and friends, " + screenshots + " Chrome captures; two themes, 1280px and 360px, local-only mode, session actions and navigation. Output: " + output);
+  console.log("PASS: " + screenshots + " isolated Chrome captures, dark/light, 1280px/360px, no browser errors or overflow. Output: " + output);
 } finally {
   await browser.close();
   service.closeAllConnections();

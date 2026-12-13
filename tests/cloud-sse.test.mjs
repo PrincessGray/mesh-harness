@@ -55,12 +55,15 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
     },
   };
 
-  let directoryUpdates = 0, friendUpdates = 0;
+  let directoryUpdates = 0, friendUpdates = 0, accessUpdates = 0;
+  const revoked = [];
   const previewSignals = [];
   const receiver = createCloudSseReceiver({
+    superAgent:{getConfig:()=>({enabled:false}),revokeFullAccess:(peer,scope)=>revoked.push([peer,scope])},
     onChannelsChanged(kind, update) {
       if (kind === "message-preview") previewSignals.push(update);
       else if (kind === "friends") friendUpdates++;
+      else if (kind === "full_access") accessUpdates++;
       else directoryUpdates++;
     },
     getConfig: () => ({ url: baseUrl, token: "tok_alice" }),
@@ -88,6 +91,11 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
     sseRes.write("data: "+JSON.stringify({type,payload:{channel_id:"ch_1"}})+"\n\n");
   for (const type of ["friend.requested", "friend.accepted", "friend.removed"])
     sseRes.write("data: "+JSON.stringify({type,payload:{peer_account_id:"kevin"}})+"\n\n");
+  for (const payload of [
+    {grantor_id:"alice",grantee_id:"bob",active:true},
+    {grantor_id:"bob",grantee_id:"alice",active:false},
+    {grantor_id:"alice",grantee_id:"bob",active:false},
+  ]) sseRes.write("data: "+JSON.stringify({type:"full_access.changed",payload})+"\n\n");
   // 1. Self echo event should be ignored
   sseRes.write(`data: ${JSON.stringify({ type: "channel.message", payload: { msg_id: "m_self", channel_id: "ch_1", sender_id: "alice", body: "my own msg" } })}\n\n`);
   sseRes.write("data: "+JSON.stringify({type:"channel.message",payload:{channel_kind:"direct",msg_id:"direct",seq:12,channel_id:"ch_1",sender_id:"kevin",body:"私人消息"}})+"\n\n");
@@ -114,6 +122,8 @@ test("cloud-sse subscribes to /v1/events, ignores self echo, saves attachments, 
 
   assert.equal(directoryUpdates, 3);
   assert.equal(friendUpdates, 3);
+  assert.equal(accessUpdates, 4);
+  assert.deepEqual(revoked,["kevin","bob"].map(peer => [peer,{url:baseUrl,account_id:"alice"}]));
   assert.deepEqual(previewSignals, [{channel_id:"ch_1",seq:12},{channel_id:"ch_1",seq:11}]);
   assert.equal(woken.length, 1);
   assert.equal(woken[0].harness, "antigravity");

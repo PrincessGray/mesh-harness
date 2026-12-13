@@ -4,6 +4,7 @@ import {
 } from "./connections.mjs";
 import {attachFiles, bindComposer, encodeFiles} from "./channel-tools.mjs";
 import {escapeHtml as esc} from "./markdown.mjs";
+import {contactAccessMarkup} from "./access-panels.mjs";
 import {bindingRows, contactDetailsMarkup, managedSessions, peerActionsMarkup} from "./network-detail.mjs";
 import {bindRouteNavigation, routeHeader, splitToggle} from "./breadcrumbs.mjs";
 
@@ -102,7 +103,7 @@ function replaceMarkup(el, html) {
 }
 
 export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor, modeName, renderLog, onAction,
-    isPermanent, getFriends, getSuperConfig, onPeerAction, getPerson, onPresentation}) {
+    isPermanent, getFriends, getSuperConfig, getAccess, onPeerAction, getPerson, onPresentation}) {
   const doc = root.ownerDocument;
   const viewport = doc.defaultView.matchMedia("(width < 1080px)");
   const remembered = new Map();
@@ -297,6 +298,7 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     v.person = person;
     shelf.person = person;
     paintTabs();
+    replaceMarkup(root.querySelector("#peerAccess"), contactAccessMarkup(v.peerId, getFriends?.(), getAccess?.()));
     const controls = root.querySelector("#peerActions");
     const control = controls.contains(doc.activeElement) && doc.activeElement.dataset.peerAction;
     replaceMarkup(controls,peerActionsMarkup(v.peerId,getFriends?.(),getSuperConfig?.(),isPermanent(v.peerId)));
@@ -321,7 +323,7 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
     if (!person?.peerId) return;
     if (current?.kind === "details" && current.peerId === person.peerId) return updateDetails(person);
     const returnTo = current?.data?.peer_account_id === person.peerId ? current.id : null;
-    beginMode("details", contactDetailsMarkup(person.peerId,getFriends?.(),getSuperConfig?.(),isPermanent(person.peerId)));
+    beginMode("details", contactDetailsMarkup(person.peerId,getFriends?.(),getSuperConfig?.(),isPermanent(person.peerId),getAccess?.()));
     shelf = shelfFor(person.peerId);
     shelf.active = null;
     current = {kind:"details", peerId:person.peerId, person, error:root.querySelector(".conn-error")};

@@ -1,11 +1,12 @@
+import { remoteHost } from "../mesh-tool-definitions.mjs";
 import { normalizeHarness } from "../core/router.mjs";
 import { deliveryPolicy } from "../core/mesh-modes.mjs";
 import { getCloudHubConfig } from "./config.mjs";
 import { prepareOutgoingFiles, prepareBrowserFiles, saveIncomingAttachments, formatAttachmentsBlock, MAX_INLINE_BYTES } from "./attachments.mjs";
 
-export async function callCloudHub(pathname, { method = "GET", body = null, signal } = {}, cfg = getCloudHubConfig()) {
+export async function callCloudHub(pathname, { method = "GET", body = null, signal, timeoutMs = 15_000 } = {}, cfg = getCloudHubConfig()) {
   if (!cfg) throw new Error("未配置云端协作服务（请设置 LIGHTNING_HUB_URL 与 LIGHTNING_HUB_TOKEN）");
-  const timeout = AbortSignal.timeout(15_000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   requestSignal.throwIfAborted();
   const res = await fetch(`${cfg.url}${pathname}`, {
@@ -24,7 +25,7 @@ export async function callCloudHub(pathname, { method = "GET", body = null, sign
 }
 
 export async function hubCapabilities(cfg = getCloudHubConfig(), signal) {
-  const capabilities = {friends:false, direct_super_agent:false, instant_direct:false};
+  const capabilities = {friends:false, direct_super_agent:false, instant_direct:false, full_access:false};
   if (!cfg) return capabilities;
   try {
     const data = await callCloudHub("/v1/capabilities", {signal}, cfg);
@@ -46,6 +47,57 @@ export async function listFriends(cfg = getCloudHubConfig(), signal) {
     if (error.status === 404) return unsupported;
     throw error;
   }
+}
+
+export async function listFullAccess(cfg = getCloudHubConfig(), signal) {
+  const unsupported = {granted_to:[],granted_by:[],supported:false};
+  if (!(await hubCapabilities(cfg,signal)).full_access) return unsupported;
+  try {
+    const result = await callCloudHub("/v1/full-access",{signal},cfg);
+    return {...result,supported:true};
+  } catch (error) {
+    if (error.status === 404) return unsupported;
+    throw error;
+  }
+}
+
+export function changeFullAccess(peer, {method,ttl_sec,received = false,signal}, cfg) {
+  const path = "/v1/full-access/" + encodeURIComponent(remoteHost({host:peer}));
+  return callCloudHub(path + (received ? "?direction=received" : ""), {
+    method, signal, body:method === "PUT" ? {ttl_sec} : null,
+  },cfg);
+}
+
+const remoteFields = {
+  list_threads:["harness","query","limit","offset","directory"],
+  read_thread:["harness","thread","limit","before","start","query"],
+  send_message:["harness","thread","message","mode","wait","wake","timeout_sec"],
+  create_thread:["harness","message","cwd","title","model","wait","timeout_sec"],
+  get_turn_status:["turn_id"],
+};
+
+export function remoteParams(op, args = {}) {
+  if (!Object.hasOwn(remoteFields,op)) throw Object.assign(Error("不支持的远程操作"),{status:400});
+  if ([args.files,args.attachments].some(v => v != null && !(Array.isArray(v) && !v.length)))
+    throw forbidden("远程操作仅支持文本，不能读取主机文件");
+  if (args.path_only || args.reply_to) throw Object.assign(Error("远程主机不支持 path_only 或 reply_to"),{status:400});
+  const key = op === "get_turn_status" ? "turn_id" : ["read_thread","send_message"].includes(op) ? "thread" : null;
+  if (key && (typeof args[key] !== "string" || !args[key].trim() || [".",".."].includes(args[key]))) {
+    throw Object.assign(Error("远程主机需要有效的 " + key),{status:400});
+  }
+  // Never forward the caller's local session credentials, paths or routing options.
+  return Object.fromEntries(remoteFields[op].filter(k => args[k] !== undefined).map(k => [k,args[k]]));
+}
+
+export async function callRemoteHost(peer, op, args = {}, cfg = getCloudHubConfig()) {
+  remoteHost({host:peer});
+  const params = remoteParams(op,args);
+  const timeout_ms = params.wait || (op === "send_message" && params.mode === "chat") ? 90_000 : 30_000;
+  const {result} = await callCloudHub("/v1/remote/" + encodeURIComponent(peer) + "/rpc",{
+    method:"POST",body:{op,params,timeout_ms},timeoutMs:timeout_ms + 5000,
+  },cfg);
+  if (op !== "list_threads") return result;
+  return {...result,threads:result.threads.map(row => ({...row,host:peer,channel:"host:" + peer,remote:true}))};
 }
 
 export function peerAutoConnect(config, directory, peer) {
@@ -108,7 +160,7 @@ export function setChannelThreads(id, threads) {
   });
 }
 
-export async function createChannelInvite({peer_account_id, channel_kind, channel_mode = "chat", project_key, allow_task, threads = [], ttl_sec, note}, cfg = getCloudHubConfig()) {
+export async function createChannelInvite({peer_account_id, channel_kind, channel_mode = "chat", project_key, allow_task, threads = [], ttl_sec, note}, cfg = getCloudHubConfig(), signal) {
   if (peer_account_id != null && typeof peer_account_id !== "string") throw Error("无效的对方账号");
   if (!["chat","task","cowork","handoff"].includes(channel_mode)) throw Error("无效的频道模式");
   if (ttl_sec !== undefined && (!Number.isSafeInteger(ttl_sec) || ttl_sec < 0)) throw Error("无效的频道有效期");
@@ -117,10 +169,10 @@ export async function createChannelInvite({peer_account_id, channel_kind, channe
   if (channel_kind !== undefined && !["direct","session"].includes(channel_kind)) throw Error("无效的频道类型");
   // Older Hubs silently ignore channel_kind on creation and create a session invite.
   if (channel_kind === "direct") {
-    const capabilities = await callCloudHub("/health",{},cfg);
+    const capabilities = await callCloudHub("/health",{signal},cfg);
     if (!capabilities.channel_kinds?.includes("direct")) throw Error("云端 Hub 尚不支持独立直接连接，请先升级");
   }
-  const result = await callCloudHub("/v1/channels", {method:"POST", body:{
+  const result = await callCloudHub("/v1/channels", {method:"POST", signal, body:{
     channel_kind,
     ...(peer ? {peer_account_id:peer} : {generate_invite_token:true}),
     channel_mode, project_key, allow_task:allow_task ?? ["task","cowork"].includes(channel_mode),
@@ -213,17 +265,25 @@ async function authorizeChannel(id, scope, cfg, active = false) {
   return {source:{harness:grant.harness, thread_id:grant.thread_id}, peers:bindings.threads || []};
 }
 
-export async function listRoutedThreads(bridge, channel, options, scope) {
+export async function listRoutedThreads(bridge, channel, options, scope, includeHosts = true) {
   const cfg = getCloudHubConfig();
   const name = String(channel || "").trim();
+  if (name.startsWith("host:")) {
+    if (!includeHosts) throw forbidden("远程主机操作需要本机凭据");
+    return callRemoteHost(remoteHost({channel:name}),"list_threads",options,cfg);
+  }
   if (name && name !== "self") {
     if (scope) await authorizeChannel(name,scope,cfg);
     return listChannelThreads(name,cfg);
   }
   const local = await bridge.listThreads(options);
   if (name === "self") return local;
-  const remote = await fetchAllRemoteAuthorizedThreads(scope,cfg);
-  return remote.length ? { ...local, remote_threads: remote } : local;
+  const [remote,access] = await Promise.all([
+    fetchAllRemoteAuthorizedThreads(scope,cfg),includeHosts ? listFullAccess(cfg).catch(() => null) : null,
+  ]);
+  const hosts = access?.granted_by?.map(({peer_account_id,online,expires_at}) =>
+    ({peer_account_id,channel:"host:" + peer_account_id,online,expires_at}));
+  return {...local,...(remote.length && {remote_threads:remote}),...(hosts?.length && {remote_hosts:hosts})};
 }
 
 async function fetchAllRemoteAuthorizedThreads(scope, cfg) {

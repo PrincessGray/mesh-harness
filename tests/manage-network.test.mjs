@@ -31,6 +31,8 @@ function fixture(t) {
     listPublicThreads:async()=>rows.filter(row=>row.thread_id==="public"),
     getConfig:()=>settings,
     activeContext:()=>state.ctx,
+    hasFullAccess:peer=>peer==="alice" && !state.ctx?.signal?.aborted,
+    fullAccessSignal:()=>state.ctx.signal,
     matches:s=>s?.harness==="codex" && s.thread_id==="super",
     assertPublicThread:(_,id)=>{if (id==="super" || id==="private") throw Object.assign(Error("非公开会话"),{status:403});},
   };
@@ -42,6 +44,7 @@ function fixture(t) {
     if (path === "/v1/me") return json({account_id:"bob"});
     if (path === "/v1/capabilities") return state.capabilities ? json(state.capabilities) : json({},404);
     if (path === "/health") return json({channel_kinds:["session","direct"]});
+    if (path === "/v1/full-access") return json({granted_to:[{peer_account_id:"alice"}]});
     if (path === "/v1/friends") return json({friends:state.friends,incoming:state.incoming,outgoing:[]},state.friendStatus);
     if (path.startsWith("/v1/friends/")) return json({status:"pending"});
     if (path === "/v1/channels" && method==="GET") return json({channels});
@@ -63,6 +66,44 @@ function fixture(t) {
   const postRequests=()=>state.requests.filter(r=>r.method!=="GET");
   return {cfg,state,settings,run,postRequests};
 }
+
+
+test("full access permits delegated networking but cannot change the security policy or outlive the current grant",async t=>{
+  const {cfg,run,state,postRequests} = fixture(t);
+  state.capabilities.full_access = true;
+  const controller = new AbortController();
+  state.ctx = {origin:"remote",full_access:true,peer_account_id:"alice",account_id:"bob",hub_url:cfg.url,
+    channel_id:"ch_dm",relay_hop:1,signal:controller.signal};
+  const threads = [{harness:"codex",thread_id:"public"}];
+  const status = await run({action:"status"});
+  assert.ok(status.connections.some(row=>row.channel_id==="ch_other"));
+  assert.equal(status.group_invitations.length,1);
+  await run({action:"create_connection",peer_account_id:"eve",threads});
+  await run({action:"respond_connection",channel_id:"ch_other",operation:"revoke"});
+  await run({action:"respond_connection",channel_id:"ch_other",operation:"reactivate"});
+  await run({action:"respond_connection",channel_id:"ch_other",operation:"bind",threads});
+  await run({action:"pair_code",operation:"create",threads});
+  await run({action:"manage_group",operation:"create",title:"协作",threads});
+  await run({action:"direct_message",peer_account_id:"alice",message:"完成"});
+  assert.equal(postRequests().at(-1).data.relay_hop,2);
+  const count = postRequests().length;
+  state.ctx.relay_hop = 2;
+  for (const args of [
+    {action:"direct_message",peer_account_id:"alice",message:"禁止继续接力"},
+    {action:"friend",operation:"remove",peer_account_id:"alice"},
+    {action:"status",privateSessions:[]},
+    {action:"configure",fullAccessPeers:{}},
+    {action:"pair_code",operation:"create",threads:[{harness:"codex",thread_id:"private title"}]},
+    {action:"create_connection",peer_account_id:"eve",threads:[{harness:"codex",thread_id:"super"}]},
+    {action:"manage_group",operation:"create",threads:[{harness:"codex",thread_id:"private"}]},
+  ]) await assert.rejects(run(args),{status:403});
+  state.friends = [];
+  await assert.rejects(run({action:"respond_connection",operation:"revoke",channel_id:"ch_other"}),{status:403});
+  state.friends = [{peer_account_id:"alice",status:"accepted"}];
+  controller.abort();
+  await assert.rejects(run({action:"status"}),{status:403});
+  assert.equal(postRequests().length,count);
+});
 
 test("friends discovery safely downgrades a missing capability or missing endpoint",async t=>{
   const {cfg,state} = fixture(t);

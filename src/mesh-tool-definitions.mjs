@@ -1,5 +1,24 @@
 import { SEND_MODES } from "./core/mesh-modes.mjs";
 const HARNESS_ENUM = ["codex", "antigravity", "deepseek", "workbuddy", "doubao"];
+const remoteFields = {
+  host: { type: "string", description: "已授予完全权限的远程主机账号。仅可操作公开会话，跨机直通仅支持文本，查询时须提供 turn_id。" },
+  channel: { type: "string", description: "可用 host:<账号> 指定远程主机，等价于 host 参数。" },
+};
+
+// Resolve explicit host selectors before choosing any local fallback.
+export function remoteHost(args = {}) {
+  const {host, channel} = args;
+  if (channel != null && typeof channel !== "string") throw Object.assign(Error("channel 必须为字符串"),{status:400});
+  const selector = channel?.trim() ?? "";
+  if (host === undefined && !/^host:/i.test(selector)) return null;
+  const peer = host === undefined ? selector.slice(5) : host;
+  if (typeof peer !== "string" || !peer || /[\s:/\\?#%\x00-\x1f\x7f]/u.test(peer) || peer === "." || peer === ".." ||
+      (channel !== undefined && channel !== "host:" + peer)) {
+    throw Object.assign(Error("请以 host 或 channel=host:<账号> 指定同一远程主机"), {status:400});
+  }
+  return peer;
+}
+
 const channelSource = {
   source_harness:{type:"string",enum:HARNESS_ENUM,description:"当前调用会话的宿主；支持原生身份自动识别。"},
   source_thread:{type:"string",description:"当前调用会话的标题或 ID。共享 MCP 宿主请与 source_harness 一起填写；有原生身份或会话凭据时必须与其一致。"},
@@ -9,13 +28,15 @@ const returnInstruction = "绑定来源的异步派工默认回流唤醒。成�
 export const TOOLS = [
   {
     name: "list_threads",
-    description: "列出本机或远程已授权频道的会话目录。传 channel='self' 查本机全量；传 channel='ch_xxx' 查该远程频道对方已授权会话；不传则汇总本机关联会话与远程有权限会话。",
+    description: "列出本机或远程已授权频道的会话目录。传 channel='self' 查本机全量；传 channel='ch_xxx' 查该远程频道对方已授权会话；传 channel='host:<账号>' 查已授权主机的公开会话。不传则汇总本机关联会话、远程有权限会话和 remote_hosts。",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         ...channelSource,
-        channel: { type: "string", description: "可选：'self' 查自己本机；'ch_xxx' 查指定远程频道对方已授权会话白名单；省略则汇总本机与远程有权限会话。" },
+        ...remoteFields,
+        channel: { type: "string", description: "'self' 查本机，'ch_xxx' 查频道授权会话，'host:<账号>' 查已授权主机。省略则汇总目录与远程主机。" },
+        directory: { type: "string", description: "远程主机的会话目录视图，可选 dashboard。" },
         harness: { type: "string", enum: HARNESS_ENUM, description: "可选：目标 Harness（codex / antigravity / deepseek / workbuddy / doubao）；省略则汇总全部已检测端。" },
         query: { type: "string", description: "可选：搜索活跃会话标题；UUID 仅供消歧。" },
         limit: { type: "integer", minimum: 1, description: "本页最多返回的会话数。" },
@@ -44,6 +65,7 @@ export const TOOLS = [
       additionalProperties: false,
       required: ["thread"],
       properties: {
+        ...remoteFields,
         harness: { type: "string", enum: HARNESS_ENUM, description: "目标 Harness（默认 codex）。" },
         thread: { type: "string", description: "完整活跃会话标题。重名、无标题或旧标题失效时使用已核实的 UUID。" },
         limit: { type: "integer", minimum: 1, maximum: 200, description: "每页消息数，默认 8。" },
@@ -63,10 +85,11 @@ export const TOOLS = [
       required: ["message"],
       anyOf: [{required:["thread"]},{required:["reply_to"]}],
       properties: {
+        ...remoteFields,
         harness: { type: "string", enum: HARNESS_ENUM, description: "本机目标 Harness（codex / antigravity / deepseek / workbuddy / doubao，默认 codex）。" },
         thread: { type: "string", description: "本机会话标题/UUID，或远程 1v1 频道 ID（ch_xxx）/ 远端授权标题。" },
         message: { type: "string", description: "要发送的完整消息内容。" },
-        files: { type: "array", items: { type: "string" }, description: "可选：随消息发送的本地文件路径列表（自动拦截敏感文件；跨机发送自动打包附带）。" },
+        files: { type: "array", items: { type: "string" }, description: "可选：随消息发送的本地文件路径列表（自动拦截敏感文件；频道发送自动打包附带，host 直通不接收文件路径）。" },
         reply_to:{type:"string",description:"原路回问时填原投递 turn_id，本机轮次交换两端；跨账号轮次沿原频道和目标续聊。"},
         source_harness:{type:"string",enum:HARNESS_ENUM,description:"发起宿主。首次投递须提供来源，或由单一原生身份绑定。"},
         source_thread:{type:"string",description:"发起会话的完整标题，遇重名等情况再用 UUID。"},
@@ -87,6 +110,7 @@ export const TOOLS = [
       additionalProperties: false,
       properties: {
         ...channelSource,
+        ...remoteFields,
         turn_id: { type: "string", description: "send_message 或 create_thread 返回的 turn_id（可选）。" },
         harness: { type: "string", enum: [...HARNESS_ENUM,"channel"], description: "可选：按 Harness 过滤；channel 只看跨账号轮次。" },
       },
@@ -132,6 +156,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object", additionalProperties: false, required: ["harness", "message"],
       properties: {
+        ...remoteFields,
         harness: { type: "string", enum: ["codex", "antigravity", "deepseek", "workbuddy", "doubao"] },
         source_harness: { type: "string", enum: HARNESS_ENUM, description: "发起宿主，与 source_thread 成对提供。客户端已绑定原生身份时自动填写。" },
         source_thread: { type: "string", description: "发起会话的标题或 ID。结果送回这条会话。" },

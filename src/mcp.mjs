@@ -15,14 +15,14 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { createAgentHub } from "./core/router.mjs";
-import { routedTurnStatus, channelScope } from "./cloud/routing.mjs";
+import { routedTurnStatus, channelScope, remoteParams } from "./cloud/routing.mjs";
 
 import {formatMcpResult,withRuntimeSource} from "./core/addresses.mjs";
 
 const SERVER_INFO = { name: "agent-mesh-hub", title: "Mesh Harness", version: "0.4.0" };
 const DEFAULT_PROTOCOL_VERSION = "2024-11-05";
 
-import {TOOLS} from "./mesh-tool-definitions.mjs";
+import {TOOLS, remoteHost} from "./mesh-tool-definitions.mjs";
 
 function loadLocalToken() {
   if (process.env.AGENT_MESH_TOKEN || process.env.CODEX_BRIDGE_TOKEN) {
@@ -68,6 +68,8 @@ async function tryRemoteCall(method, endpoint, body, caller) {
     const overhead = harness !== "doubao" ? 15 : uri.pathname === "/api/threads" ? 200 : 105;
     timeoutMs = (Number(body.timeout_sec || 900) + overhead) * 1000;
   }
+  // Hub RPCs may take up to 90 seconds, including a cold remote directory read.
+  if (uri.pathname.startsWith("/api/remote/")) timeoutMs = 100_000;
   try {
     const res = await fetch(`${baseUrl.replace(/\/+$/, "")}${endpoint}`, {
       method,
@@ -110,6 +112,20 @@ async function toolsForCaller(meta) {
   return TOOLS;
 }
 
+function callRemoteHost(name, host, args, caller) {
+  if (offline) throw Object.assign(Error("远程主机需要本机 HTTP Hub 在线"), {status:503});
+  const base = "/api/remote/" + encodeURIComponent(host);
+  const params = remoteParams(name, args);
+  if (name === "send_message" || name === "create_thread") {
+    return tryRemoteCall("POST", base + (name === "send_message" ? "/send" : "/threads"), params, caller);
+  }
+  const {thread, turn_id, ...filters} = params;
+  const path = name === "read_thread" ? "/threads/" + encodeURIComponent(thread) + "/messages"
+    : name === "get_turn_status" ? "/turns/" + encodeURIComponent(turn_id) : "/threads";
+  const query = new URLSearchParams(filters);
+  return tryRemoteCall("GET", base + path + (query.size ? "?" + query : ""), undefined, caller);
+}
+
 async function dispatchTool(name, args = {}, meta) {
   // 兼容旧名（如历史配置仍调 codex_*），统一映射到新原语
   const alias = {
@@ -124,6 +140,8 @@ async function dispatchTool(name, args = {}, meta) {
     if (offline) throw Object.assign(Error("manage_network 需要本机 Hub 核实专属会话"), {status:403});
     return tryRemoteCall("POST", "/api/mcp/manage-network", args, caller);
   }
+  const host = remoteHost(args);
+  if (host) return callRemoteHost(alias, host, args, caller);
   if (alias === "list_channels") {
     const qs = new URLSearchParams();
     if (args.include_expired) qs.set("include_expired","1");

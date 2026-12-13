@@ -1,4 +1,5 @@
 import {coworkNoticeDue} from "../core/cowork-notices.mjs";
+import {receiveRemoteRpc} from "./remote-access.mjs";
 import {withCloudDb} from "./config.mjs";
 import {isDirectAgentMention, receiveDirectMention} from "./direct-super-agent.mjs";
 import {createGroupReceiver} from "./groups.mjs";
@@ -275,6 +276,28 @@ export function createCloudSseReceiver({ getConfig, bridge, superAgent, inboxDir
         if(groups)void groups.sync(me);
         for await (const event of incomingEvents(stream, request)) {
           if (signal.aborted) return;
+          if (event.type === "remote.rpc") {
+            // Do not block the stream: a later frame can revoke an in-flight operation.
+            const key = event.payload.rpc_id;
+            if (active.has(key) || finished.has(key)) continue;
+            active.add(key);
+            void receiveRemoteRpc({payload:event.payload,me,config,getConfig,signal,superAgent,bridge})
+              .catch(error => { if (!signal.aborted) onLog("[cloud-sse] remote RPC: " + error.message); })
+              .finally(() => {
+                active.delete(key);
+                finished.add(key);
+                if (finished.size > 4096) finished.delete(finished.values().next().value);
+              });
+            continue;
+          }
+          if (event.type === "full_access.changed" || event.type === "friend.removed") {
+            const {peer_account_id,grantor_id,grantee_id,active:enabled} = event.payload;
+            const peer = event.type === "friend.removed" ? peer_account_id
+              : grantor_id === me && enabled === false ? grantee_id : null;
+            if (peer) superAgent?.revokeFullAccess?.(peer,{url:config.url,account_id:me});
+            onChannelsChanged("full_access");
+            if (event.type === "full_access.changed") continue;
+          }
           if (groups && ["group.invited","group.updated","group.dissolved","group.message"].includes(event.type)) {
             onChannelsChanged("groups");void groups.sync(me);continue;
           }

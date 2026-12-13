@@ -50,7 +50,7 @@ export function connectMesh({env=process.env,launch=spawn}={}){
     const deadline=AbortSignal.timeout((Math.min(3600,Math.max(10,Number(args.timeout_sec)||900))+20)*1000);
     const result=await request("tools/call",{name,arguments:args,...(sessionId && {_meta:{dsh_session_id:sessionId}})},signal?AbortSignal.any([signal,deadline]):deadline);
     const body=JSON.parse(result.content[0].text);
-    if(result.isError)throw Error(body.error||"Mesh Harness 调用失败");
+    if(result.isError)throw Object.assign(Error(body.error||"Mesh Harness 调用失败"),{status:body.status});
     return body;
   }
   function close(){

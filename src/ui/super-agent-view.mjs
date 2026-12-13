@@ -1,4 +1,5 @@
 import { displayMessage, escapeHtml as esc, renderMarkdown } from "./markdown.mjs";
+import { settingsAccessMarkup } from "./access-panels.mjs";
 import { bindComposer } from "./channel-tools.mjs";
 
 const hosts = { codex: "Codex", antigravity: "Antigravity", deepseek: "DeepSeek (DSH)" };
@@ -152,7 +153,7 @@ const welcome = (host) =>
   `<div class="sa-welcome"><div class="sa-start">${mark}<h2>启用 Super Agent</h2><p>用本机已有的会话宿主匹配工作会话、联系协作方。无需 API Key。</p><form id="saStart"><label for="saHost">会话宿主</label><select id="saHost">${options(host)}</select><button class="btn btn-primary" id="saEnable" type="submit">启用 Super Agent</button></form></div></div>`;
 const chat = `<div class="messages sa-log" id="saLog" aria-label="Super Agent 聊天记录"></div><div class="composer-wrap"><form class="composer" id="saForm"><div class="composer-body"><textarea id="saMessage" name="message" rows="1" aria-label="给 Super Agent 的消息" placeholder="直接吩咐，例如：帮我找 bob 联调登录接口、交接需求或生成一次性口令…"></textarea></div><div class="composer-toolbar"><span class="composer-hint">Shift + Enter 换行</span><button type="submit" class="composer-icon composer-send" aria-label="发送" title="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></form></div>`;
 
-function createSuperAgentView({ workspace, api, onConfigChange = () => {}, onBack }) {
+function createSuperAgentView({ workspace, api, getAccess, onConfigChange = () => {}, onBack }) {
   let view,
     dialog,
     timer,
@@ -282,12 +283,14 @@ function createSuperAgentView({ workspace, api, onConfigChange = () => {}, onBac
     bound = id;
     const panel = view;
     panel.innerHTML =
-      shell(onBack, c.enabled) +
+      shell(onBack, store.ready()) +
       '<p class="sa-status" data-sa-status role="status"></p>' +
       (!store.ready() ? '<p class="sa-empty">正在读取配置…</p>' : c.enabled ? chat : welcome(c.harnessId));
     find("[data-sa-back]")?.addEventListener("click", onBack);
     if (!store.ready()) return;
+    find("#saSettings").onclick = settings;
     if (!c.enabled) {
+      refreshAccess();
       find("#saStart").onsubmit = async (event) => {
         event.preventDefault();
         const button = find("#saEnable");
@@ -342,13 +345,28 @@ function createSuperAgentView({ workspace, api, onConfigChange = () => {}, onBac
         }
       }
     };
-    find("#saSettings").onclick = settings;
     paintLog("bottom");
     void loadHistory();
     timer = setInterval(() => {
       if (!workspace.ownerDocument.hidden) void loadHistory();
     }, 6000);
     if (reopen) settings();
+  }
+  function refreshAccess() {
+    if (!showing(view)) return;
+    const html = settingsAccessMarkup(getAccess?.());
+    // A host grant is independent of the local Super Agent's on/off switch.
+    if (!config().enabled) {
+      const button = find("#saSettings");
+      if (button) button.hidden = !html;
+      if (!html) dialog?.close();
+    }
+    if (!dialog?.open) return;
+    const container = dialog.querySelector("#saAccess");
+    if (container._accessMarkup === html) return;
+    container._accessMarkup = html;
+    container.hidden = !html;
+    container.innerHTML = html;
   }
   function settings() {
     if (dialog?.open || !showing(view)) return;
@@ -359,10 +377,13 @@ function createSuperAgentView({ workspace, api, onConfigChange = () => {}, onBac
     d.setAttribute("aria-labelledby", "saDialogTitle");
     d.innerHTML = `<header><h2 id="saDialogTitle">Super Agent 设置</h2><button class="icon-btn" type="button" aria-label="关闭设置" data-sa-close>×</button></header>
       <div class="sa-controls"><label class="sa-setting-line" for="saSettingsHost">会话宿主<select id="saSettingsHost">${options(config().harnessId)}</select></label>
-      <p class="sa-route-count"></p><section class="sa-private"><h3>隐私会话</h3><p>勾选的会话将从路由目录中隐藏。</p>
+      <p class="sa-route-count"></p><div id="saAccess" hidden></div><section class="sa-private"><h3>隐私会话</h3><p>勾选的会话将从路由目录中隐藏。</p>
       <input type="search" id="saPrivacySearch" placeholder="搜索本机会话" aria-label="搜索本机会话"><div id="saPrivacyList" aria-label="隐私会话"></div></section>
       <div class="sa-setting-line"><button type="button" class="btn" id="saRollover">换新窗</button><button type="button" class="btn" id="saDisable">停用 Super Agent</button></div>
       <p class="sa-feedback" role="status"></p></div>`;
+    if (!config().enabled) {
+      for (const control of d.querySelectorAll(".sa-setting-line, .sa-route-count")) control.hidden = true;
+    }
     view.append(d);
     d.querySelector("[data-sa-close]").onclick = () => d.close();
     d.addEventListener(
@@ -374,6 +395,7 @@ function createSuperAgentView({ workspace, api, onConfigChange = () => {}, onBac
       { once: true },
     );
     d.showModal();
+    refreshAccess();
     const list = d.querySelector("#saPrivacyList"),
       search = d.querySelector("#saPrivacySearch");
     let directory = null;
@@ -487,7 +509,7 @@ function createSuperAgentView({ workspace, api, onConfigChange = () => {}, onBac
       }
     });
   }
-  return { open, leave, getConfig: config, refresh: store.refresh, patchConfig: store.patchConfig };
+  return { open, leave, refreshAccess, getConfig: config, refresh: store.refresh, patchConfig: store.patchConfig };
 }
 
 export { createSuperAgentView, createFrontConfig, privacyChoices, frontHistory, visibleFrontMessages };

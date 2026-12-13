@@ -1,3 +1,6 @@
+import { createAccess, hostBannerMarkup, hostPickerMarkup } from "./full-access.mjs";
+import { directAccessMarkup } from "./access-panels.mjs";
+import { showGrantDialog, showRemoteCreateDialog } from "./access-dialog.mjs";
 import { createSuperAgentView } from "./super-agent-view.mjs";
 import { autoConnectAllowed, createFriends, showFriendRequest } from "./friends.mjs";
 import { directHistoryId, directAgentMembers, sendInstantDirect } from "./connections.mjs";
@@ -118,8 +121,9 @@ let view = null,
   threadError = "",
   focusBefore = null,
   toastTimer;
-const keyOf = (t) => JSON.stringify([t.harness, t.thread_id]);
+const keyOf = (t) => JSON.stringify(t.remote ? [t.host, t.harness, t.thread_id] : [t.harness, t.thread_id]);
 function notify(text) {
+  $("toast").classList.remove("access-toast");
   $("toast").textContent = text;
   $("toast").classList.add("show");
   clearTimeout(toastTimer);
@@ -215,7 +219,10 @@ function watchChannelUpdates() {
     const response = await fetch("/api/channels/events", {headers,signal:controller.signal,cache:"no-store"});
     if (response.status === 204) return;
     if (!response.ok || !response.body) throw Error("频道事件流暂不可用");
-    if (!controller.signal.aborted) void friends.refresh().catch(() => {});
+    if (!controller.signal.aborted) {
+      void friends.refresh().catch(() => {});
+      void access.refresh();
+    }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
     for (;;) {
@@ -238,6 +245,8 @@ function watchChannelUpdates() {
         void loadRooms().catch(err => notify(err.message));
         if(view?.kind==="group" && view.data.scope==="cloud") void refreshView(view);
       }
+      if (!controller.signal.aborted && frames.some(frame => /^event: (full_access|friends)\n/.test(frame)))
+        void access.refresh();
       if (frames.some(frame => frame.startsWith("event: friends\n")) && !controller.signal.aborted) {
         void friends.refresh().catch(err => { if (!controller.signal.aborted) notify(err.message); });
       }
@@ -264,6 +273,8 @@ function updateAccount(data) {
   save(accountKey, account);
   if (changed) {
     cloudAccountGeneration++;
+    document.querySelector("#accessDialog[open]")?.close();
+    access.reset();
     composerDrafts.clear();
     connectionSidebar.reset();
     for (const key of outboxes.keys()) if (key.startsWith("contact:") || key.startsWith("guest:")) outboxes.delete(key);
@@ -371,16 +382,22 @@ function bindAccountForm() {
   );
 }
 on("accountBtn", "click", () => showSettings(true));
-async function directory(harness, recent = false) {
+async function directory(harness, recent = false, host = "", query = "") {
   // Router prioritizes related sessions. Sort the complete local directory to get the true recent 50.
   const params = new URLSearchParams({ channel: "self", directory: "dashboard" });
+  const session = host && access.signal;
+  if (host) {
+    params.delete("channel");
+    params.set("limit","100");
+    if (query) params.set("query",query);
+  }
   if (harness && harness !== "all") params.set("harness", harness);
   const result = [];
   let offset = 0;
   do {
     params.set("offset", String(offset));
-    const data = await api("/api/threads?" + params);
-    result.push(...(data.threads || []));
+    const data = host ? await access.rpc(host,"/threads?" + params,"GET",undefined,session) : await api("/api/threads?" + params);
+    for (const row of data.threads || []) result.push(host ? {...row, remote:true, host} : row);
     if (data.next_offset == null || Number(data.next_offset) <= offset) break;
     offset = Number(data.next_offset);
   } while (true);
@@ -393,14 +410,17 @@ async function loadThreads() {
   const version = ++externalRequest;
   const requestedFilter = filter;
   try {
-    const rows = await directory(requestedFilter, requestedFilter === "all");
+    const host = access.host;
+    const query = host ? (tab === "external" ? $("search").value : sidebarQueries.external).trim() : "";
+    const rows = await directory(requestedFilter, requestedFilter === "all", host, query);
     if (version === externalRequest) {
       threads = rows;
-      sidebarCache.saveThreads(requestedFilter, rows);
+      if (!host) sidebarCache.saveThreads(requestedFilter, rows);
       paintLists();
     }
   } catch (e) {
-    if (version === externalRequest && threads === null) {
+    if (version === externalRequest && (threads === null || access.host)) {
+      threads = null;
       threadError = e.message;
       paintLists();
     }
@@ -480,7 +500,7 @@ function rowList(id, rows, type, describe, missing) {
         (x, i) =>
           '<button class="row-item' +
           (view?.kind === type && view.id === x.id ? ' selected" aria-current="true"' : '"') +
-          (type === "thread" ? ' draggable="true"' : "") +
+          (type === "thread" && !x.data.remote ? ' draggable="true"' : "") +
           ' data-index="' +
           i +
           '"><span class="avatar-circle">' +
@@ -497,7 +517,7 @@ function rowList(id, rows, type, describe, missing) {
   if (type === "thread") {
     dest.ondragstart = e => {
       const session = itemAt(e);
-      if (!session || !e.dataTransfer) return;
+      if (!session || session.remote || !e.dataTransfer) return;
       const {harness, thread_id, title} = session;
       e.dataTransfer.setData(sessionMime, JSON.stringify({harness, thread_id, title: title || ""}));
       e.dataTransfer.effectAllowed = "copy";
@@ -506,7 +526,7 @@ function rowList(id, rows, type, describe, missing) {
   dest.onclick = e => {
     const item = itemAt(e);
     if (!item) return;
-    if (type === "thread" && view?.bindSession) {
+    if (type === "thread" && view?.bindSession && !item.remote) {
       view.bindSession(item);
       document.querySelector(".app").classList.add("detail");
     } else {
@@ -532,7 +552,8 @@ const bindingDetails = new Map();
 const inviting = new Set();
 let featureScope, featureGeneration = 0, cloudAccountGeneration = 0;
 let capabilitiesReady = false, accountCapabilities = {};
-const superAgent = createSuperAgentView({workspace:$("workspace"), api,
+const access = createAccess({api, changed:paintAccess, switched:switchDirectory, notify:accessFeedback});
+const superAgent = createSuperAgentView({workspace:$("workspace"), api, getAccess:() => access.state,
   onBack:() => document.querySelector(".app").classList.remove("detail"),
   onConfigChange:refreshContactControls});
 const friends = createFriends({api, scope:() => identityReady ? sidebarChannelsKey(account) : null,
@@ -574,6 +595,7 @@ function loadAccountFeatures(retry = false) {
   void superAgent.refresh().then(config => {
     if (generation !== featureGeneration) return;
     accountCapabilities = config.capabilities || {};
+    void access.configure(config);
     capabilitiesReady = true;
     refreshContactControls();
   }).catch(error => {
@@ -589,7 +611,7 @@ const connectionSidebar = mountConnectionSidebar({
   pairFor, modeName, renderLog, onAction:connectionAction, onPeerAction:contactPanelAction,
   getPerson:peer => allContacts().find(p => p.id === peer),
   onPresentation:presentConnection,
-  isPermanent:peer => permanentPeers().has(peer), getFriends:() => friends.state, getSuperConfig:cloudAgentConfig,
+  isPermanent:peer => permanentPeers().has(peer), getFriends:() => friends.state, getSuperConfig:cloudAgentConfig, getAccess:() => access.state,
 });
 const archivedRows = () => readArchive(localStorage, account);
 function allContacts() {
@@ -626,7 +648,7 @@ async function contactPanelAction(action, peerId) {
     if (op === "remove" && !confirm("解除与 " + peerId + " 的好友关系？")) return;
     const scope = sidebarChannelsKey(account);
     await friends.act(op, peerId);
-    if (scope === sidebarChannelsKey(account)) await loadChannels();
+    if (scope === sidebarChannelsKey(account)) await Promise.all([loadChannels(),access.refresh()]);
     return;
   }
   if (action === "toggle-auto") {
@@ -707,6 +729,7 @@ function refreshNetworkDetail() {
   if (view?.kind === "invitations") {
     updateMarkup($("networkInvitations"),pendingListHtml(pendingInvitations(channels,rooms,account.account_id,friends.state)));
   } else if (view?.kind === "direct" && $("sessionFloat")) {
+    updateMarkup($("directGrantStatus"),directAccessMarkup(view.id,access.state));
     const html = floatingSessions(view.data,account.account_id,pairFor);
     updateMarkup($("sessionFloat"),html);
     $("sessionFloat").hidden = !html;
@@ -921,6 +944,108 @@ async function networkAction(action,id) {
   }
 }
 
+function accessFeedback(text, error = false) {
+  const feedback = document.querySelector("#saDialog[open] .sa-feedback");
+  if (feedback) {
+    feedback.classList.toggle("sa-error",error);
+    feedback.textContent = text;
+    return;
+  }
+  notify(text);
+  $("toast").classList.add("access-toast");
+}
+
+function paintAccess() {
+  const picker = $("hostPicker"), banner = $("remoteBanner");
+  updateMarkup(picker,hostPickerMarkup(access.state.granted_by,access.host));
+  picker.hidden = !access.state.granted_by.length;
+  updateMarkup(banner,hostBannerMarkup(access.host,true));
+  banner.hidden = !access.host;
+  superAgent.refreshAccess();
+  refreshNetworkDetail();
+}
+
+function switchDirectory(host) {
+  clearTimeout(searchTimer);
+  if ($("toast").classList.contains("access-toast")) $("toast").classList.remove("show");
+  if (view?.previous?.remote) view.previous = null;
+  ++externalRequest;
+  for (const key of outboxes.keys()) if (key.startsWith("remote:")) outboxes.delete(key);
+  document.querySelector("#remoteCreateDialog[open]")?.close();
+  sidebarQueries.external = "";
+  if (tab === "external") $("search").value = "";
+  threads = host ? null : sidebarCache.threads(filter);
+  threadError = "";
+  if (host || view?.remote || !view) {
+    showEmpty();
+    if (host) {
+      $("workspace").innerHTML = '<div class="empty-work"><img src="/icons/mesh.svg" alt=""><h2>' +
+        esc(host) + ' 的主机</h2><div>选择左侧会话或新建远程会话</div></div>';
+    }
+  }
+  paintAccess();
+  paintLists();
+  if (host || tab === "external") void setTab("external").catch(error => notify(error.message));
+  $("hostPicker").querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});
+}
+
+function createRemoteThread() {
+  const host = access.host, signal = access.signal;
+  if (!host) return;
+  showRemoteCreateDialog(host, async body => {
+    const result = await access.rpc(host,"/threads","POST",body,signal);
+    if (["failed","delivery_uncertain"].includes(result.status))
+      throw Error(result.error || "未能确认远程投递，请先检查会话列表，避免重复发送");
+    if (filter !== "all" && filter !== body.harness) {
+      filter = "all";
+      threads = null;
+      sidebarCache.saveNavigation(tab,filter);
+      paintNavigation();
+    }
+    $("search").value = "";
+    void loadThreads();
+    if (!result.thread_id) {
+      notify("已提交创建请求，请稍后刷新远程会话列表");
+      return;
+    }
+    void selectView("thread",{...result,host,remote:true,harness:body.harness,title:result.title || body.message.slice(0,60)})
+      .catch(error => notify(error.message));
+  });
+}
+
+document.addEventListener("click", async event => {
+  const button = event.target.closest("button[data-access-action],button[data-host],#newRemoteThread");
+  if (!button || button.disabled) return;
+  const {accessAction:action, peer, host} = button.dataset;
+  const generation = cloudAccountGeneration;
+  try {
+    if (button.id === "newRemoteThread") return createRemoteThread();
+    if (host !== undefined || action === "enter") {
+      const target = host ?? peer;
+      if (target && access.host === target) switchDirectory(target);
+      else access.choose(target);
+      return;
+    }
+    if (action === "grant") {
+      showGrantDialog(peer, async body => {
+        if (generation !== cloudAccountGeneration || friends.relation(peer) !== "friend")
+          throw Error("账号或好友关系已变更，请重新确认");
+        await access.change(action,peer,body);
+        if (generation === cloudAccountGeneration) accessFeedback("已向 " + peer + " 开放完全权限");
+      });
+      return;
+    }
+    button.disabled = true;
+    await access.change(action,peer);
+    if (generation === cloudAccountGeneration)
+      accessFeedback(action === "revoke" ? "已撤销对 " + peer + " 的授权" : "已放弃 " + peer + " 的完全权限");
+  } catch (error) {
+    if (generation === cloudAccountGeneration) accessFeedback(error.message,true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 function paintLists() {
   paintNetwork();
   refreshNetworkDetail();
@@ -973,7 +1098,7 @@ for (const btn of document.querySelectorAll("[data-h]"))
   btn.onclick = () => {
     if (filter !== btn.dataset.h) {
       filter = btn.dataset.h;
-      threads = sidebarCache.threads(filter);
+      threads = access.host ? null : sidebarCache.threads(filter);
     }
     threadError = "";
     sidebarCache.saveNavigation(tab, filter);
@@ -987,10 +1112,19 @@ on("searchBtn", "click", () => {
   if (externalSearchOpen) $("search").focus();
   else {
     $("search").value = "";
-    paintLists();
+    searchThreads();
   }
 });
-on("search", "input", paintLists);
+let searchTimer;
+function searchThreads() {
+  paintLists();
+  if (tab === "external" && access.host) {
+    externalRequest++;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadThreads, 220);
+  }
+}
+on("search", "input", searchThreads);
 $("externalSort")?.addEventListener("click", e => {
   alphabetical = !alphabetical;
   e.currentTarget.setAttribute("aria-pressed",String(alphabetical));
@@ -1126,7 +1260,7 @@ function connectDrop(page, target, bind, options = () => page.options) {
     target.classList.remove("over");
     if (!accepts(e)) return;
     e.preventDefault();
-    const row = resolveDrop(e.dataTransfer, [...(threads ?? []), ...options()]);
+    const row = resolveDrop(e.dataTransfer, [...(threads ?? []).filter(t => !t.remote), ...options()]);
     if (row) bind(row);
     else notify("请从本机的外部会话列表选择会话");
   };
@@ -1424,7 +1558,7 @@ async function showJoin() {
   await list();
 }
 
-async function showPair(preselected = view?.kind === "thread" ? view.data : null) {
+async function showPair(preselected = view?.kind === "thread" && !view.remote ? view.data : null) {
   if (!identityReady || !account.configured) return;
   if (view?.kind === "pairSetup") {
     document.querySelector(".app").classList.add("detail");
@@ -1763,12 +1897,14 @@ async function loadEarlier(v) {
     const before = v.before;
     const path = v.kind === "group" ? v.history + "?after=" + Math.max(0,before-31) + "&limit=30"
       : v.history + "&before=" + encode(before);
-    const page = await api(path);
+    const page = v.remote ? await access.rpc(v.remote,path,"GET",undefined,v.hostSignal) : await api(path);
     if (view !== v) return;
     const older = (page.messages || []).filter(m => messageSeq(m) < before);
     v.rows = [...older, ...v.rows];
     v.before = v.kind === "group" ? (older[0]?.seq > 1 ? older[0].seq : null) : page.next_before;
     renderMessages(v, true);
+  } catch (error) {
+    if (view === v) throw error;
   } finally {
     v.loading = false;
   }
@@ -1801,6 +1937,16 @@ function applyReceipt(item, turn) {
 }
 
 async function refreshTurns(v) {
+  if (v.remote) {
+    for (const item of v.pending.filter(row => row.turnId && !row.done)) {
+      const turn = await access.rpc(v.remote,"/turns/" + encode(item.turnId),"GET",undefined,v.hostSignal);
+      if (view !== v) return;
+      applyReceipt(item,turn);
+      v.turn = turn;
+    }
+    renderMessages(v);
+    return;
+  }
   const result = await api("/api/turns?harness=" + encode(v.data.harness));
   if (view !== v) return;
   const turns = (result.turns || []).filter(t => t.thread_id === v.data.thread_id);
@@ -1823,7 +1969,7 @@ async function refreshView(v, force = false) {
   const turnRead = v.kind === "thread" ? refreshTurns(v).catch(() => {}) : null;
   try {
     if (v.kind === "thread") {
-      const page = await api(v.history);
+      const page = v.remote ? await access.rpc(v.remote,v.history,"GET",undefined,v.hostSignal) : await api(v.history);
       v.resolveHistory?.(messageSeq(page.messages?.at(-1)));
       if (view !== v || v.loading) return;
       const tail = page.messages || [];
@@ -1900,7 +2046,7 @@ async function refreshView(v, force = false) {
         v.pending.splice(i, 1);
     }
     if (!v.pending.length && outboxes.get(v.chatKey) === v.pending) outboxes.delete(v.chatKey);
-    if (v.kind === "group" || v.kind === "thread") {
+    if (!v.remote && (v.kind === "group" || v.kind === "thread")) {
       const stamp = JSON.stringify([v.before, v.rows.slice(-30)], (key, value) =>
         key === "source_line" ? undefined : value);
       if (stamp !== v.cacheStamp) {
@@ -2015,14 +2161,18 @@ async function selectView(kind, data) {
   const isDirect=kind === "direct";
   const activeId=isDirect ? directHistoryId(data,account.account_id,instantDirect()) : undefined;
   const channelId=isDirect ? activeId : id;
-  const chatKey = isDirect ? "contact:"+JSON.stringify([sidebarChannelsKey(account), instantDirect() ? id : channelId ?? id]) : kind==="group" && data.scope==="cloud" ? "group:"+JSON.stringify([sidebarChannelsKey(account),id]) : kind+":"+id;
+  const remote = kind === "thread" && data.remote ? data.host : "";
+  if (remote && remote !== access.host) return;
+  if (kind === "thread" && data.remote && !remote) throw Error("远程会话缺少主机信息");
+  const chatKey = remote ? "remote:"+id : isDirect ? "contact:"+JSON.stringify([sidebarChannelsKey(account), instantDirect() ? id : channelId ?? id]) : kind==="group" && data.scope==="cloud" ? "group:"+JSON.stringify([sidebarChannelsKey(account),id]) : kind+":"+id;
   const sameView=isDirect && view?.kind===kind && view.id===id;
   const continuing=sameView && view.chatKey===chatKey && view.activeId===activeId;
   const previousLog = continuing && $("log");
   const previousTop = previousLog && previousLog.scrollHeight - previousLog.clientHeight - previousLog.scrollTop > 40
     ? previousLog.scrollTop : null;
-  const cached = ["thread","group"].includes(kind) && historyCache.read(chatKey);
+  const cached = !remote && ["thread","group"].includes(kind) && historyCache.read(chatKey);
   const v = {
+    remote, hostSignal:remote && access.signal,
     kind, data, id, chatKey, activeId, instant:isDirect && instantDirect(), accountScope:sidebarChannelsKey(account), accountGeneration:cloudAccountGeneration,
     controller: kind === "guest" ? new AbortController() : null,
     pending: outboxes.get(chatKey) || [],
@@ -2033,7 +2183,7 @@ async function selectView(kind, data) {
     turn: kind === "thread" ? {status:data.activity || data.status} : null,
     history:
       kind === "thread"
-        ? "/api/threads/" +
+        ? (remote ? "/threads/" : "/api/threads/") +
           encode(data.thread_id) +
           "/messages?harness=" +
           encode(data.harness) +
@@ -2060,19 +2210,21 @@ async function selectView(kind, data) {
     '</div><div class="chat-head-sub">' +
     esc(
       kind === "thread"
-          ? names[data.harness] + " · 本机外部会话"
+          ? names[data.harness] + (remote ? " · 远程会话 · 仅支持文本" : " · 本机外部会话")
           : kind === "guest" ? new URL(data.hub_url).host + " · " + modeNames[data.mode] : "",
     ) +
     '</div>' + (kind === "guest" ? noteHtml(data.note) : "") +
     '</div>') + '</div><div class="actions"><span class="chip thread-status" id="turnStatus"'+(kind !== 'thread'?' hidden':'')+'></span>' +
     (isGroup || isDirect ? '<button type="button" class="btn agent-visibility" id="chatAgentFilter" data-agent-filter aria-pressed="false">隐藏 Agent</button>' : "") +
-    (kind === "thread"
+    (remote ? "" : kind === "thread"
       ? '<span data-cloud-only>' + button("threadPair", "⚡ 生成连接口令") + '</span>'
       : isGroup
         ? '<button type="button" id="groupSettings" class="icon-btn net-more" aria-label="群设置 / 成员" title="群设置 / 成员">···</button>'
         : kind === "guest" ? (data.my_thread ? button("openGuestSession",data.my_thread.title) : "") + button("guestList","我的配对") : '') +
     (isDirect ? splitToggle({expanded:!!connectionSidebar.mode}) + '<button type="button" id="peerDetails" class="icon-btn net-more" aria-controls="connectionSidebar" aria-expanded="' + String(connectionSidebar.mode === "details") + '" aria-label="聊天与连接详情" title="聊天与连接详情">···</button>' : "") +
-    '</div></header>' + (isDirect ? '<section id="sessionFloat" aria-label="会话连接" class="net-float" hidden></section>' : '') + '<section id="invitationBar" class="invitation-bar" hidden></section><div id="log" class="messages"></div>' +
+    '</div></header>' +
+    (remote ? '<div class="remote-banner">' + hostBannerMarkup(remote) + '</div>' : '') +
+    (isDirect ? '<div id="directGrantStatus"></div><section id="sessionFloat" aria-label="会话连接" class="net-float" hidden></section>' : '') + '<section id="invitationBar" class="invitation-bar" hidden></section><div id="log" class="messages"></div>' +
     (isGroup ? '<div id="groupRuntime" class="group-runtime" role="status" aria-live="polite"></div>' : "") + '<div id="viewError" role="status"></div><div class="composer-wrap">' +
     (isDirect ? '<div class="direct-access"><div id="directDraft" role="status" aria-live="polite"></div><button class="btn" id="directFriendAction" type="button" hidden>加好友</button></div>' : "") +
     '<form id="sendForm" class="composer"><div class="mention-tools" id="mentions"></div>' +
@@ -2121,7 +2273,7 @@ async function selectView(kind, data) {
     document.querySelector(".app").classList.remove("detail");
   if (kind === "guest" && data.my_thread) on("openGuestSession","click",()=>selectView("thread",data.my_thread));
   if (kind === "guest") on("guestList","click",showJoin);
-  if (kind === "thread") on("threadPair", "click", () => showPair(data));
+  if (kind === "thread" && !remote) on("threadPair", "click", () => showPair(data));
   if (isGroup) {
     groupRoster(v);
     groupRuntime(v,data);
@@ -2161,7 +2313,9 @@ async function selectView(kind, data) {
       const attachments = picked.length ? await encodeFiles(picked) : undefined;
       if ((isDirect || data.scope==="cloud") && v.accountScope !== sidebarChannelsKey(account))
         throw new Error("云端账号已切换，请在当前账号重新发送");
-      const receipt = isDirect && instantDirect() ? await sendInstantDirect(v.data,account.account_id,
+      const receipt = remote ? await access.rpc(remote,"/send","POST",{
+        harness:data.harness,thread:data.thread_id,message,mode:"chat",wait:false,
+      },v.hostSignal) : isDirect && instantDirect() ? await sendInstantDirect(v.data,account.account_id,
         {message,attachments,mode:"chat",external_source:"Mesh Harness",wait:false,wake_on_return:false},api,() => {
           if (v.accountScope !== sidebarChannelsKey(account) || v.accountGeneration !== cloudAccountGeneration) throw Error("云端账号已切换，请在当前账号重新发送");
         }) : kind === "guest" ? await api(v.history,"POST",{body:message,idempotency_key:crypto.randomUUID()}) : isGroup ? await api(v.history, "POST", {content:message}) :
@@ -2227,8 +2381,12 @@ window.addEventListener("storage", event => {
 const refreshHostRestarts = bindHostRestartBanner({$, api, notify});
 void refreshHostRestarts();
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) void refreshHostRestarts();
+  if (!document.hidden) {
+    void refreshHostRestarts();
+    void access.refresh();
+  }
 });
+setInterval(() => { if (!document.hidden) void access.refresh(); }, 30000);
 const initialIdentity = refreshIdentity();
 Promise.allSettled([initialIdentity, loadRooms(), loadThreads()]).then((results) => {
   for (const r of results)

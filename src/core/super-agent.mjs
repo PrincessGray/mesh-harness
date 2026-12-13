@@ -93,8 +93,25 @@ function readState(file) {
   if (!saved._ledger || typeof saved._ledger !== "object" || Array.isArray(saved._ledger)) config.lastInjectedLedgerVersion = 0;
   const dedicated = new Set(saved._dedicated ?? []);
   if (config.threadId) dedicated.add(keyOf(config.harnessId,config.threadId));
-  return {...config, _ledger:saved._ledger ?? {}, _dedicated:[...dedicated], _inFlight:saved._inFlight ?? null};
+  const grants = saved.fullAccessPeers;
+  const fullAccessPeers = grants && typeof grants === "object" && !Array.isArray(grants) ? grants : {};
+  return {...config, fullAccessPeers, _ledger:saved._ledger ?? {}, _dedicated:[...dedicated], _inFlight:saved._inFlight ?? null};
 }
+// An absent identity must never fall back to a previously signed-in account.
+function accessScope(scope) {
+  const url = scope?.url ?? scope?.hub_url;
+  const me = scope?.account_id;
+  if (typeof me !== "string" || !me.trim() || !URL.canParse(url)) return null;
+  const hub = new URL(url);
+  if (!["http:", "https:"].includes(hub.protocol) || hub.username || hub.password || hub.search || hub.hash) return null;
+  return JSON.stringify([hub.href.replace(/\/+$/, ""), me]);
+}
+
+function activeGrant(row, peer, now = Date.now()) {
+  return row && row.peer_account_id === peer && row.enabled !== false && Number.isFinite(Date.parse(row.granted_at)) &&
+    (row.expires_at === null || Date.parse(row.expires_at) > now);
+}
+
 function safeTail(messages, hiddenTerms) {
   const lines = messages.filter(m => m.role === "user" || m.role === "assistant").slice(-16).map(m => {
     const text = String(m.text ?? m.content ?? "").replace(ROLE,"")
@@ -122,7 +139,8 @@ function sharedHostRequest(reply) {
 
 export function createSuperAgent({bridge, configPath = defaultSuperAgentConfigPath(), runNetworkAction}) {
   let state = readState(configPath), queue = Promise.resolve(), current = null;
-  function save(next) {
+  function save(next, fullAccessPeers = state.fullAccessPeers) {
+    next = {...next,fullAccessPeers};
     mkdirSync(path.dirname(configPath), {recursive:true, mode:0o700});
     const temp = configPath + "." + randomUUID() + ".tmp";
     try {
@@ -131,14 +149,123 @@ export function createSuperAgent({bridge, configPath = defaultSuperAgentConfigPa
     } finally { rmSync(temp, {force:true}); }
     state = next;
   }
+  // Authorization changes bypass the inference queue. Keep the live grant table
+  // when a slower configure/rollover operation commits a prior config snapshot.
+  const watches = new Map();
+  const accessDenied = () => fail("对方未获本机完全权限授权",403);
+  function invalidate(row) {
+    const watch = watches.get(row);
+    if (!watch) return;
+    watches.delete(row);
+    clearTimeout(watch.timer);
+    watch.controller.abort(accessDenied());
+  }
+  function hasFullAccess(peer, scope) {
+    const key = accessScope(scope);
+    return Boolean(key && peer && peer !== scope.account_id && activeGrant(state.fullAccessPeers[key]?.[peer],peer));
+  }
+  function listFullAccess(scope) {
+    const key = accessScope(scope);
+    if (!key) return [];
+    const now = Date.now();
+    return Object.entries(state.fullAccessPeers[key] ?? {})
+      .filter(([peer,row]) => peer && peer !== scope.account_id && activeGrant(row,peer,now))
+      .map(([,row]) => ({peer_account_id:row.peer_account_id, granted_at:row.granted_at,
+        expires_at:row.expires_at, remaining_sec:row.expires_at === null ? null : Math.ceil((Date.parse(row.expires_at) - now) / 1000)}));
+  }
+  function fullAccessSignal(peer, scope) {
+    if (!hasFullAccess(peer,scope)) return AbortSignal.abort(accessDenied());
+    const row = state.fullAccessPeers[accessScope(scope)][peer];
+    if (!watches.has(row)) {
+      const watch = {controller:new AbortController()};
+      watches.set(row,watch);
+      if (row.expires_at !== null) {
+        const schedule = () => {
+          const remaining = Date.parse(row.expires_at) - Date.now();
+          if (remaining <= 0) return invalidate(row);
+          watch.timer = setTimeout(schedule,Math.min(remaining,2_147_483_647)).unref();
+        };
+        schedule();
+      }
+      return watch.controller.signal;
+    }
+    return watches.get(row).controller.signal;
+  }
+  function replaceGrant(key,peer,row) {
+    const previous = state.fullAccessPeers[key]?.[peer];
+    const peers = {...state.fullAccessPeers[key], [peer]:row};
+    if (!row) delete peers[peer];
+    const grants = {...state.fullAccessPeers, [key]:peers};
+    if (!Object.keys(peers).length) delete grants[key];
+    try {
+      save(state,grants);
+    } catch (err) {
+      // A local revocation must also take effect in memory if the disk is full.
+      if (!row) {
+        state = {...state,fullAccessPeers:grants};
+        invalidate(previous);
+      }
+      throw err;
+    }
+    invalidate(previous);
+  }
+  function grantFullAccess(peer, {ttl_sec = null, scope, pending = false, revocationKey} = {}) {
+    const key = accessScope(scope);
+    if (!key || typeof peer !== "string" || !peer || peer !== peer.trim() || peer === scope.account_id)
+      throw fail("请选择当前云端账号下的其他好友");
+    const now = Date.now();
+    if (ttl_sec !== null && (!Number.isSafeInteger(ttl_sec) || ttl_sec <= 0 ||
+        !Number.isFinite(new Date(now + ttl_sec * 1000).getTime())))
+      throw fail("ttl_sec 必须为正整数秒数或 null");
+    const previous = state.fullAccessPeers[key]?.[peer];
+    const row = {peer_account_id:peer, granted_at:new Date(now).toISOString(), ...(pending && {enabled:false}),
+      expires_at:ttl_sec === null ? null : new Date(now + ttl_sec * 1000).toISOString()};
+    const persisted = revocationKey ? {...row,_revocationKey:revocationKey} : row;
+    replaceGrant(key,peer,persisted);
+    // An HTTP grant is staged disabled until the Hub confirms its half of the lock.
+    // Compare by object identity so delayed responses cannot resurrect a revoked grant.
+    return {
+      ...row,
+      activate() {
+        if (state.fullAccessPeers[key]?.[peer] !== persisted || !pending) return false;
+        const active = {...persisted, enabled:true};
+        if (!activeGrant(active,peer)) return false;
+        replaceGrant(key,peer,active);
+        return true;
+      },
+      rollback() {
+        if (state.fullAccessPeers[key]?.[peer] !== persisted) return false;
+        replaceGrant(key,peer,activeGrant(previous,peer) ? previous : null);
+        return true;
+      },
+    };
+  }
+  // After an offline restart the Hub cannot resolve /me. A one-way local
+  // credential hint may only remove a matching grant, never authorize work.
+  function revokeOffline(peer,revocationKey) {
+    if (!revocationKey) return false;
+    for (const [key,peers] of Object.entries(state.fullAccessPeers)) {
+      if (peers?.[peer]?._revocationKey !== revocationKey) continue;
+      replaceGrant(key,peer,null);
+      return true;
+    }
+    return false;
+  }
+  function revokeFullAccess(peer,scope) {
+    const key = accessScope(scope);
+    if (!key || !Object.hasOwn(state.fullAccessPeers[key] ?? {},peer)) return false;
+    replaceGrant(key,peer,null);
+    return true;
+  }
   function serial(work) {
     const task = queue.then(work);
     queue = task.catch(() => {});
     return task;
   }
   function isPublic(host, id) {
+    if (!DIRECTORY_HOSTS.includes(host) || typeof id !== "string" || !id || id.trim() !== id) return false;
     const key = keyOf(host,id);
-    return DIRECTORY_HOSTS.includes(host) && Boolean(id) && !state.privateSessions.includes(key) &&
+    return !state.privateSessions.includes(key) &&
       !state._dedicated.includes(key) && !(state.harnessId === host && state.threadId === id);
   }
   function assertPublicThread(host,id) {
@@ -262,6 +389,11 @@ export function createSuperAgent({bridge, configPath = defaultSuperAgentConfigPa
   async function send(message, context = {}) {
     if (typeof message !== "string" || !message.trim()) throw fail("消息不能为空");
     if (context.origin !== undefined && !["owner","remote"].includes(context.origin)) throw fail("无法核实前台指令来源",403);
+    if (context.origin === "remote" && context.full_access === true) {
+      // Capture this grant before queuing so a later re-grant cannot revive the request.
+      const access = fullAccessSignal(context.peer_account_id, context);
+      context = {...context, signal:context.signal ? AbortSignal.any([access,context.signal]) : access};
+    }
     return serial(async () => {
       if (!state.enabled) throw fail("请先启用 Super Agent",409);
       context.signal?.throwIfAborted();
@@ -287,6 +419,7 @@ export function createSuperAgent({bridge, configPath = defaultSuperAgentConfigPa
               last = await bridge.findInboundTurn?.(state.harnessId,key + ":result:" + i);
               if (last?.status !== "completed" || last.thread_id !== state.threadId) throw fail("上次协作操作尚未确认，不能重复执行",409);
             }
+            context.signal?.throwIfAborted();
             return last;
           }
           throw fail(prior.error || "该消息已提交，请查询原投递结果",409);
@@ -298,6 +431,12 @@ export function createSuperAgent({bridge, configPath = defaultSuperAgentConfigPa
       const remote = context.origin === "remote";
       current = Object.freeze({...context,origin:remote ? "remote" : "owner",auto_connect:remote ? context.auto_connect === true : true});
       try {
+        function checkDelivery() {
+          if (!current || context.signal?.aborted) {
+            save({...state,_inFlight:null});
+            throw fail("本轮组网权限已撤销",403);
+          }
+        }
         let prompt = packet.prompt;
         let receipt;
         for (let step = 0; ; step++) {
@@ -310,10 +449,7 @@ export function createSuperAgent({bridge, configPath = defaultSuperAgentConfigPa
             if (TERMINAL.has(receipt?.status)) save({...state,_inFlight:null});
             throw fail(receipt?.error || "前台会话未完成投递：" + (receipt?.status ?? "未知状态"),502);
           }
-          if (!current || context.signal?.aborted) {
-            save({...state,_inFlight:null});
-            throw fail("本轮组网权限已撤销",403);
-          }
+          checkDelivery();
           const action = state.harnessId === "antigravity" && runNetworkAction && sharedHostRequest(receipt.reply);
           if (!action) break;
           if (step >= 6) {
@@ -329,6 +465,7 @@ export function createSuperAgent({bridge, configPath = defaultSuperAgentConfigPa
             if (!(error.status >= 400 && error.status < 500)) throw error;
             output = {error:error.message,status:error.status};
           }
+          checkDelivery();
           prompt = "manage_network 工具结果（按本轮权限继续，完成后用普通文字答复）：\n" + JSON.stringify(output);
         }
         save({...state, lastInjectedLedgerVersion:packet.version, _ledger:packet.fingerprints, _inFlight:null});
@@ -351,12 +488,14 @@ export function createSuperAgent({bridge, configPath = defaultSuperAgentConfigPa
     });
   }
   return {
-    configure, send, rollover, matches, assertPublicThread,
+    configure, send, rollover, matches, isPublic, assertPublicThread,
+    grantFullAccess, revokeFullAccess, revokeOffline, hasFullAccess, listFullAccess, fullAccessSignal,
     listPublicThreads:() => publicDirectory(),
     activeContext:() => current?.signal?.aborted ? null : current,
     getConfig:() => displayConfig(state),
-    async describe() {
-      return {...displayConfig(state), bound:Boolean(state.threadId), routing_count:(await ledger()).size};
+    async describe(scope) {
+      const routing_count = (await ledger()).size;
+      return {...displayConfig(state), fullAccessPeers:listFullAccess(scope), bound:Boolean(state.threadId), routing_count};
     },
   };
 }

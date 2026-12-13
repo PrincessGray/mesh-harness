@@ -229,7 +229,7 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
     title = "",
     note,
     hub_url,
-  }) {
+  }, checkBinding) {
     if (!["chat", "cowork"].includes(mode)) throw new Error("无效的配对模式");
     const configured = configuredHub();
     const address = hub_url ?? configured ?? process.env.LIGHTNING_HUB_URL;
@@ -239,6 +239,7 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
       requiredText(harness, "harness"),
       requiredText(thread, "thread", 512),
     );
+    checkBinding?.(target);
     const issued = await call(url, "/v1/pair/create", {
       method: "POST",
       body: { mode, ttl_sec, title, note },
@@ -246,6 +247,7 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
     });
     try {
       lifetime.signal.throwIfAborted();
+      checkBinding?.(target);
       db.prepare(
         `INSERT INTO hosted_pairs(pair_id,hub_url,host_key,harness,thread_id,mode,title,expires_at,created_at,status,explicit_hub,note)
        VALUES(?,?,?,?,?,?,?,?,?,'active',?,?)`,
@@ -284,7 +286,7 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
     expireGuests();
     return db.prepare("SELECT " + guestFields + " FROM guest_pairs WHERE owner=? ORDER BY created_at DESC").all(owner).map(withBinding);
   }
-  async function join({pair_token, hub_url, my_thread}, owner) {
+  async function join({pair_token, hub_url, my_thread}, owner, checkBinding) {
     if (typeof pair_token !== "string" || !/^mp_[A-Za-z0-9_-]{1,256}$/.test(pair_token)) throw Error("请输入有效的一次性配对口令");
     const address = hub_url || configuredHub();
     if (!address) throw Error("请填写分享方的 Hub 地址");
@@ -294,12 +296,15 @@ export function createPairHost({ bridge, dataDir, retryMs = 1000 }) {
       const target = await bridge.resolveEndpoint(requiredText(my_thread.harness,"harness"),requiredText(my_thread.thread_id,"thread_id",512));
       local = [target.harness,target.thread,target.title || my_thread.title || target.thread];
     }
+    const check = () => checkBinding?.(local && {harness:local[0],thread:local[1]});
+    check();
     const remote = await call(url, "/v1/pair/join", {method:"POST", body:{pair_token}, signal:lifetime.signal});
     if (!/^pair_[\w-]+$/.test(remote.pair_id) || !remote.guest_key ||
         !Number.isFinite(Date.parse(remote.expires_at)) || !["chat","cowork"].includes(remote.mode))
       throw Error("Hub 未返回有效的配对凭据");
     const id = "guest_" + randomUUID();
     try {
+      check();
       db.exec("BEGIN IMMEDIATE");
       db.prepare("INSERT INTO guest_pairs(guest_id,owner,pair_id,hub_url,guest_key,mode,expires_at,created_at,status,note) VALUES(?,?,?,?,?,?,?,?,'active',?)").run(
         id, owner, remote.pair_id, url, remote.guest_key, remote.mode, new Date(remote.expires_at).toISOString(), new Date().toISOString(), remote.note ?? "");

@@ -183,7 +183,7 @@ export function createAgentHub(options = {}) {
     };
   }
 
-  async function createThread({ harness, source_harness, source_thread, wake_on_return, ...args } = {}) {
+  async function createThread({ harness, source_harness, source_thread, wake_on_return, ...args } = {}, beforeDispatch) {
     const host = registeredHarness(harness);
     const adapter = adapters[host];
     const create = (args.empty === true && adapter?.createEmptyThread) || adapter?.createThread;
@@ -208,6 +208,7 @@ export function createAgentHub(options = {}) {
       args.message = routeHeader({from}) + "\n\n" + body;
     }
     const policy = deliveryPolicy({mode: "task", wait: args.wait, wake_on_return});
+    beforeDispatch?.();
     const result = await create.call(adapter, {...args, source, suppressReturn: !source || !policy.wake_on_return});
     if (!result?.workspace_registration) return result;
     const {workspace_registration: registration, ...receipt} = result;
@@ -311,7 +312,7 @@ export function createAgentHub(options = {}) {
     if (channels.apply(hub,account,msg)) await pumpReturns();
   }
 
-  async function sendMessage({harness,thread,source_harness,source_thread,external_source,reply_to,...request}={}, channelOrigin) {
+  async function sendMessage({harness,thread,source_harness,source_thread,external_source,reply_to,...request}={}, channelOrigin, beforeDispatch) {
     Object.assign(request, deliveryPolicy(request));
     if(reply_to) {
       const original = getTurnStatus({turnId:reply_to});
@@ -333,6 +334,9 @@ export function createAgentHub(options = {}) {
     }
     if (external_source && !source_harness && !source_thread) {
       const to = await endpoint(harness || "codex", thread);
+      // Endpoint discovery can block on a native CLI. Re-check the resolved
+      // target just before submitting anything on behalf of a remote peer.
+      beforeDispatch?.(to);
       const extLabel = String(external_source).slice(0, 120);
       return deliver({ from: { harness: "external", thread: extLabel, label: extLabel }, to,
         ...(channelOrigin ? {channel_origin:channelOrigin} : {}) }, request, false);
