@@ -109,6 +109,7 @@ test("an open connection shows separate binding rows and preserves its complete 
   const {controller, element} = sidebarFixture();
   t.after(() => controller.reset());
   await controller.open(channel("active"));
+  assert.equal(element(".conn-heading").hidden, true, "an unnamed channel must not repeat the host names above the bindings");
   const subtitle = element(".conn-subtitle");
   assert.equal(subtitle.title, "Codex · A ⇄ Codex · B");
   const minePos = subtitle.innerHTML.search(/<[^>]+class="[^"]*\bnet-binding-mine\b[^"]*"/);
@@ -120,7 +121,26 @@ test("an open connection shows separate binding rows and preserves its complete 
   const statusText = subtitle.innerHTML.slice(statusPos).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   assert.equal(mineText, "Codex · A");
   assert.equal(peerText, "⇄ Codex · B");
-  assert.equal(statusText, "正在连接 · 问答");
+  assert.equal(statusText.replace(" · ", " "), "正在连接 问答");
+  assert.match(subtitle.innerHTML, /\bconn-bindings\b[^>]*\bnet-binding-pair\b/);
+  for (const row of [subtitle.innerHTML.slice(minePos, peerPos), subtitle.innerHTML.slice(peerPos, statusPos)]) {
+    assert.equal(row.match(/<img\b/g)?.length, 1);
+    assert.match(row, /\bnet-binding-icon\b/);
+    assert.match(row, /\bcodex-invert\b/);
+    assert.match(row, /src="\/icons\/codex\.svg"/);
+    assert.match(row, /\balt=""/);
+  }
+  const meta = subtitle.innerHTML.slice(statusPos);
+  assert.match(meta, /\bnet-status-pill\b[^>]*\bactive\b/);
+  assert.match(meta, /\bnet-mode-pill\b[^>]*\bmode-chat\b/);
+
+  controller.update({...channel("closed"), note:"  校对发布清单  "});
+  assert.equal(element(".conn-heading").hidden, false);
+  assert.equal(element("#connectionTitle").textContent, "校对发布清单");
+  assert.doesNotMatch(subtitle.innerHTML, /校对发布清单|正在连接/);
+  assert.match(subtitle.innerHTML, /\bnet-status-pill\b[^>]*\bneutral\b/);
+  assert.match(subtitle.innerHTML, /已结束/);
+  assert.equal(subtitle.title, "Codex · A ⇄ Codex · B");
 });
 
 test("details and chat swap in one sidebar and restore each connection's draft independently", async t => {

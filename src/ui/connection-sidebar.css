@@ -14,18 +14,12 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 5px 10px;
+  gap: 8px 10px;
   flex: none;
   padding: 14px 16px 12px;
   border-block-end: 1px solid var(--border);
 }
-.conn-heading {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.conn-heading .state-dot { flex: none }
+.conn-heading { min-width: 0; grid-column: 1 / -1 }
 .conn-heading h2 {
   margin: 0;
   font-size: 15px;
@@ -41,7 +35,7 @@
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
   color: var(--muted);
@@ -49,7 +43,7 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.conn-context-status { white-space: nowrap }
+.conn-context-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px }
 .conn-actions {
   display: flex;
   align-items: center;

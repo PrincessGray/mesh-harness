@@ -80,7 +80,9 @@ function fixture(configured = true, auxiliary = false, modern = false, fullAcces
     ],
   };
   if (auxiliary) {
-    channels.push(channel("notes","bob","active","更新说明",33));
+    channels.find(c=>c.channel_id==="ch_draft").channel_mode="cowork";
+    channels.find(c=>c.channel_id==="ch_archive").channel_mode="handoff";
+    channels.push({...channel("notes","bob","active","更新说明",33),channel_mode:"task"});
     histories.ch_notes=[human(1,"bob","我们单独在这里跟进更新说明。",33)];
     const reviewHistory=[
       "发布前先核对桌面端安装流程。","新目录里可以直接启动服务。",
@@ -143,6 +145,11 @@ function fixture(configured = true, auxiliary = false, modern = false, fullAcces
       }
       if (auxiliary && parts[2] === "ch_invite")
         return send({my_threads:[longThread],threads:[]});
+      if (auxiliary && parts[2] === "ch_notes")
+        return send({my_threads:[alternate],threads:[{harness:"workbuddy",thread_id:"qa-guide",title:"发布说明"}]});
+      if (auxiliary && parts[2] === "ch_archive")
+        return send({my_threads:[{harness:"doubao",thread_id:"qa-proto",title:"原型验证"}],
+          threads:[{harness:"claude",thread_id:"qa-archive",title:"验收存档"}]});
       if (auxiliary && parts[2] === "ch_draft")
         return send({my_threads:bindings.get(parts[2]) || [thread],threads:[lookupThread]});
       return send({my_threads:bindings.get(parts[2]) || [thread],threads:[remote]});
@@ -199,7 +206,9 @@ async function checkText(locator, label) {
     const chain = [];
     for(let node=el;node;node=node.parentElement)chain.push(getComputedStyle(node).backgroundColor);
     const bg = chain.reverse().reduce((c,css)=>over(c,rgba(css)),[1,1,1]);
-    const fg = over(bg,rgba(getComputedStyle(el).color));
+    const ink = rgba(getComputedStyle(el).color);
+    ink[3] *= Number(getComputedStyle(el).opacity);
+    const fg = over(bg,ink);
     const luminance = c => c.map(x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4)
       .reduce((sum,x,i)=>sum+x*[0.2126,0.7152,0.0722][i],0);
     const [lo,hi]=[luminance(bg),luminance(fg)].sort((a,b)=>a-b);
@@ -252,7 +261,7 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
   const listAction = (a,id) => page.locator("#networkList").locator(action(a,id));
   const capture = async key => {
     await page.evaluate(() => document.fonts.ready);
-    const overflow = await page.evaluate(() => [document.documentElement,...document.querySelectorAll(".sidebar,.sidebar-body,#workspace,.chat-head,.mesh-route,.route-header,.conn-head,.setup-nav,#sessionFloat,#peerConnections,#networkNav,#sendForm,#networkMenu,#connectionSidebar,#connectionLog,#connectionMentions,#connectionSidebar form,.setup-page,.setup-body,#saDialog,#saForm,#saLog,#saPrivacyList,#friendRequestForm,#accessDialog,#remoteBanner,#remoteCreateDialog,.access-dialog button,.access-dialog form,.access-line,.access-panel,#hostPicker")]
+    const overflow = await page.evaluate(() => [document.documentElement,...document.querySelectorAll(".sidebar,.sidebar-body,#workspace,.chat-head,.mesh-route,.route-header,.conn-head,.setup-nav,#sessionFloat,#peerConnections,.net-connection,.net-binding-pair,.net-mode-pill,.net-status-pill,.conn-subtitle,.net-float-panel,#networkNav,#sendForm,#networkMenu,#connectionSidebar,#connectionLog,#connectionMentions,#connectionSidebar form,.setup-page,.setup-body,#saDialog,#saForm,#saLog,#saPrivacyList,#friendRequestForm,#accessDialog,#remoteBanner,#remoteCreateDialog,.access-dialog button,.access-dialog form,.access-line,.access-panel,#hostPicker")]
       .filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
       .map(el => [el.id || el.className || el.tagName,el.scrollWidth,el.clientWidth]));
     assert.deepEqual(overflow,[],theme+" "+width+" "+key+" overflow");
@@ -365,14 +374,45 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
     for (const key of ["left","right"]) assert.ok(Math.abs(reset[key]-defaults[key])<=1,key+" double-click returns to default");
   }
 
+  async function checkConnectionSurface(host, layout) {
+    // Measure the actual text nodes, including nested badge labels and button text.
+    const nodes = host.locator("*:visible");
+    const texts = await nodes.evaluateAll(elements => elements.flatMap((el,i) => {
+      const hasText = [...el.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.data.trim());
+      if (!hasText) return [];
+      const role = el.closest(".net-mode-pill,.net-status-pill,.net-binding-host,.net-binding-name,button");
+      return [[i,role?.dataset.action || role?.classList[1] || role?.classList[0] || "label"]];
+    }));
+    assert.ok(texts.length > 0, layout+" has readable labels");
+    for (const [index,role] of texts) await checkText(nodes.nth(index),"connection "+layout+" "+role);
+  }
+
   async function checkBindingRows(host, mine, theirs) {
     for (const [selector, text] of [[".net-binding-mine", mine], [".net-binding-theirs", theirs]]) {
       const row = host.locator(selector);
       await row.filter({hasText:text}).waitFor();
-      const visibleText = (await host.innerText()).replace(/\s+/g, " ");
+      const visibleText = (await host.textContent()).replace(/\s+/g, " ");
       assert.equal(visibleText.split(text).length - 1, 1, "binding displayed once: " + text);
       const fits = await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1);
       assert.ok(fits, "binding text fits its row: " + text);
+      const harness = text.split(" · ")[0];
+      const file = {Codex:"codex.svg",Antigravity:"antigravity.svg",DSH:"deepseek.svg",
+        WorkBuddy:"workbuddy.svg","豆包":"doubao.png",Claude:"claude.svg"}[harness];
+      const icon = row.locator("img.net-binding-icon");
+      if (file) {
+        assert.equal(await icon.getAttribute("src"),"/icons/"+file);
+        assert.equal(await icon.getAttribute("alt"),"");
+        assert.equal(await icon.evaluate(img=>img.classList.contains("codex-invert")),harness==="Codex");
+        const size = await icon.evaluate(async img=>{
+          await img.decode();
+          const box = img.getBoundingClientRect();
+          return [box.width,box.height];
+        });
+        assert.ok(size.every(n=>n>=15 && n<=16),file+" icon size "+size);
+      } else {
+        assert.equal(await icon.count(),0);
+        await row.locator(".net-binding-empty").waitFor();
+      }
     }
     const mineBox = await host.locator(".net-binding-mine").boundingBox();
     const theirBox = await host.locator(".net-binding-theirs").boundingBox();
@@ -383,6 +423,8 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
   async function checkCardList(list) {
     const blank = list.locator('[data-channel="ch_invite"]');
     await checkBindingRows(blank, "Antigravity · " + longThread.title, "对方未绑定");
+    await checkBindingRows(list.locator('[data-channel="ch_notes"]'),"DSH · 发行复核","WorkBuddy · 发布说明");
+    assert.equal(await blank.locator(".net-channel-title").count(),0);
     const blankPeer = await blank.locator(".net-binding-theirs").boundingBox();
     const blankMeta = await blank.locator(".net-connection-meta").boundingBox();
     assert.ok(blankMeta.y >= blankPeer.y + blankPeer.height - 1, "status metadata sits on the bottom row");
@@ -396,6 +438,18 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
     const namedMeta = await named.locator(".net-connection-meta").boundingBox();
     assert.ok(namedMine.y >= titleBox.y + titleBox.height - 1, "note sits on the first row above bindings");
     assert.ok(namedMeta.y >= namedPeer.y + namedPeer.height - 1, "status metadata sits below bindings");
+    const mode = await named.locator(".net-mode-pill").boundingBox();
+    assert.ok(mode.x>=titleBox.x+titleBox.width-1 && mode.y<titleBox.y+titleBox.height,"named card mode aligned next to note");
+    const managed = await list.getAttribute("id")==="peerConnections";
+    if (managed) {
+      await checkBindingRows(detailChannel("ch_archive"),"豆包 · 原型验证","Claude · 验收存档");
+      const boxes = await list.locator(".net-connection").evaluateAll(cards=>cards.map(el=>el.getBoundingClientRect().toJSON()));
+      for (let i=1; i<boxes.length; i++) assert.ok(boxes[i].top-boxes[i-1].bottom>=8,"separate managed cards");
+    }
+    const modes = await list.locator(".net-mode-pill").allTextContents();
+    assert.deepEqual(modes,managed ? ["问答","协作","任务","交接"] : ["问答","协作","任务"]);
+    assert.equal(await list.locator(".net-status-pill").count(),modes.length);
+    await checkConnectionSurface(list,managed ? "cards" : "expanded");
   }
 
   async function verifyAuxiliary() {
@@ -443,12 +497,18 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
     await route(workspace,"connections").click();
     await detailsList.waitFor();
     await checkCardList(detailsList);
+    if (width===1280) await page.setViewportSize({width,height:1040});
     await capture("bindings-details");
+    if (width===1280) await page.setViewportSize({width,height:850});
+    await detailChannel("ch_archive").scrollIntoViewIfNeeded();
+    await capture("bindings-history");
+    await detailsList.evaluate(el=>el.closest(".conn-profile-body").scrollTop=0);
     await detailChannel("ch_invite").locator('[data-action="open"]').press("Enter");
     const subtitle = panel.locator("#connectionPanelSubtitle");
     await checkBindingRows(subtitle, "Antigravity · " + longThread.title, "对方未绑定");
     const titles = await subtitle.evaluate(el => [el, ...el.querySelectorAll("[title]")].map(node => node.title));
     assert.ok(titles.some(title => title.includes(longThread.title)), "full binding title is available on hover");
+    await checkConnectionSurface(panel.locator(".conn-head"),"header");
     await capture("bindings-header");
     await closeTab("ch_invite").click();
     await detailsList.waitFor();
@@ -629,18 +689,34 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
     await checkText(page.locator("#log .msg-meta").first(),"outgoing timestamp");
     await checkText(page.locator("#log .msg-agent-meta").first(),"incoming timestamp");
     if(width===1280)await checkRow(listAction("chat","kevin"));
+    const compact = page.locator('#sessionFloat > .net-connection[data-layout="compact"]');
+    await compact.waitFor();
+    const compactCenters = await compact.locator(".net-channel-title,.net-status-pill,.net-actions button")
+      .evaluateAll(nodes=>nodes.map(n=>{ const box=n.getBoundingClientRect(); return box.top+box.height/2; }));
+    assert.ok(compactCenters.length>=3 && Math.max(...compactCenters)-Math.min(...compactCenters)<5,
+      "single connection stays on one line: "+compactCenters);
+    if (width===1280) assert.equal(await compact.locator("img.net-binding-icon:visible").count(),2);
+    await checkConnectionSurface(compact,"compact");
     await capture("single");
     await page.locator("#sessionFloat").getByRole("button",{name:"进入查看",exact:true}).click();
     await panel.waitFor();
     await page.locator("#connectionMentions").getByRole("button",{name:"@所有人",exact:true}).waitFor();
     await checkText(sideLog.locator(".msg-user-bubble p").first(),"session outgoing");
     await checkText(sideLog.locator(".msg-agent-body p").first(),"session incoming");
+    await checkBindingRows(panel.locator("#connectionPanelSubtitle"),"Codex · 发布前检查","Antigravity · 界面走查");
+    await checkConnectionSurface(panel.locator(".conn-head"),"active header");
     await capture("session");
     await page.locator("#connectionClose").click();
     await panel.waitFor({state:"hidden"});
     await backToSidebar();
     for (const [id,tone] of [["river","incoming"],["zoe","outgoing"],["luna","neutral"],["kevin","active"]]) {
       await listAction("chat",id).click();
+      if (tone==="outgoing") {
+        const outgoing = page.locator('#sessionFloat > .net-connection[data-tone="outgoing"]');
+        await outgoing.locator(".net-status-pill").waitFor();
+        await checkConnectionSurface(outgoing,"outgoing");
+        await capture("bindings-outgoing");
+      }
       await backToSidebar();
       const selected=listAction("chat",id);
       assert.equal(await selected.getAttribute("aria-current"),"true");
@@ -851,6 +927,10 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
 try {
   await mkdir(output,{recursive:true});
   for (const width of [1280,360]) for (const theme of ["dark","light"]) {
+    if (process.argv.includes("--cards-only")) {
+      await inspect(theme,width,true,true);
+      continue;
+    }
     if (!process.argv.includes("--front-only")) await inspect(theme,width,true,false,true,true);
     if (process.argv.includes("--access-only")) continue;
     await inspect(theme,width,true,false,true);
@@ -859,7 +939,7 @@ try {
       await inspect(theme,width);
     }
   }
-  if (!process.argv.includes("--access-only")) {
+  if (!process.argv.includes("--access-only") && !process.argv.includes("--cards-only")) {
     await inspect("dark",1280,false,false,true);
     if (!process.argv.includes("--front-only")) await inspect("dark",1280,false);
   }

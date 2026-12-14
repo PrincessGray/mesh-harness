@@ -5,7 +5,7 @@ import {
 import {attachFiles, bindComposer, encodeFiles} from "./channel-tools.mjs";
 import {escapeHtml as esc} from "./markdown.mjs";
 import {contactAccessMarkup} from "./access-panels.mjs";
-import {bindingRows, contactDetailsMarkup, managedSessions, peerActionsMarkup} from "./network-detail.mjs";
+import {bindingRows, contactDetailsMarkup, managedSessions, metaPills, peerActionsMarkup} from "./network-detail.mjs";
 import {bindRouteNavigation, routeHeader, splitToggle} from "./breadcrumbs.mjs";
 
 export function connectionControls(channel, accountId) {
@@ -68,7 +68,7 @@ export function channelLabel(channel, pair) {
 
 const markup = `
   <header class="conn-head">
-    <div class="conn-heading"><span class="state-dot"></span><h2 id="connectionTitle"></h2></div>
+    <div class="conn-heading"><h2 id="connectionTitle"></h2></div>
     <div id="connectionRoute"></div>
     <div id="connectionPanelSubtitle" class="conn-subtitle"></div>
     <div class="conn-actions">
@@ -353,12 +353,11 @@ export function mountConnectionSidebar({root, backdrop, api, getAccount, pairFor
       channel:{title, tone:controls.status.tone, mode:modeName(channel), bindings:bindingsSummary}}));
     find("#connectionTitle").textContent = title;
     find("#connectionTitle").title = title;
-    const dot = find(".conn-heading .state-dot");
-    dot.className = "state-dot " + controls.status.tone;
-    dot.title = controls.status.label;
+    // The selected tab already names both hosts when the channel has no note.
+    find(".conn-heading").hidden = !channel.note?.trim();
     const sub = find(".conn-subtitle");
     replaceMarkup(sub, '<span class="conn-bindings net-binding-pair">' + bindingRows(pair) +
-      '</span><span class="conn-context-status">' + esc(controls.status.label + " · " + modeName(channel)) + '</span>');
+      '</span><span class="conn-context-status">' + metaPills(controls.status, channel.channel_mode) + '</span>');
     sub.title = pair.mine + " ⇄ " + pair.theirs;
     const manage = [];
     if (controls.canEnd) manage.push(actionButton("end","结束连接"));

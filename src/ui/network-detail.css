@@ -1,6 +1,7 @@
 /* Session connections belong to the chat header, leaving the timeline and composer intact. */
 .net-float[hidden] { display:none }
 .net-float {
+  container:float-strip / inline-size;
   position:relative; z-index:2; flex:none; margin:9px clamp(12px,3vw,26px) 4px;
   border:1px solid var(--border); border-radius:10px; background:var(--elevated);
   box-shadow:0 3px 9px rgba(0,0,0,.06); color:var(--ink)
@@ -13,33 +14,132 @@
 .net-caret { margin-inline-start:auto; color:var(--muted); font-size:14px }
 .net-float-disclosure[open] .net-caret { transform:rotate(180deg) }
 .net-float-panel {
-  position:absolute; inset:calc(100% + 4px) -1px auto; max-height:min(39dvh,360px); overflow:auto;
-  border:1px solid var(--border-strong); border-radius:12px; background:var(--panel);
-  box-shadow:0 10px 32px rgba(0,0,0,.19)
+  position:absolute; inset:calc(100% + 4px) -1px auto; max-height:min(42dvh,380px); overflow:auto;
+  padding:8px; display:grid; grid-template-columns:minmax(0,1fr); gap:8px;
+  border:1px solid var(--border-strong); border-radius:12px; background:var(--sidebar);
+  box-shadow:0 10px 32px rgba(0,0,0,.22)
 }
 .net-connection {
-  display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; padding:10px 13px;
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; padding:10px 13px;
   min-width:0; overflow-wrap:anywhere
 }
-.net-connection + .net-connection { border-top:1px solid var(--border) }
-.net-connection-copy { flex:1 1 11rem; min-width:0; display:grid; gap:3px }
+.net-connection-copy { flex:1 1 11rem; min-width:0; display:grid; gap:7px }
 .net-connection-copy strong { font-weight:600 }
 .net-connection-copy small { color:var(--muted); font-size:11px; line-height:1.35 }
-.net-connection-meta { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:12px; line-height:1.35; color:var(--muted); justify-self:start; margin-top:2px }
-.net-connection-meta .state-dot { align-self:center; margin:0; flex:none }
-.net-connection-meta .channel-status { white-space:nowrap }
-.net-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px }
-.net-actions .btn { min-height:28px; padding:3px 9px; line-height:1.35; font-size:12px }
+
+/* Soft tinted status and mode pills (WCAG >= 4.5:1 in dark and light themes). */
+.net-connection-meta { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:11.5px; line-height:1.3; justify-self:start }
+.net-channel-heading {
+  display:flex; flex-basis:100%; align-items:baseline; justify-content:space-between; gap:10px; min-width:0
+}
+.net-pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px;
+  font-size:11.5px; font-weight:550; line-height:1.35; white-space:nowrap;
+  border:1px solid transparent
+}
+.net-status-pill .state-dot { align-self:center; margin:0; flex:none }
+.net-status-pill .channel-status { white-space:nowrap; color:inherit }
+.net-status-pill.active {
+  background:var(--green-soft); color:color-mix(in srgb,var(--green) 85%,var(--ink));
+  border-color:color-mix(in srgb,var(--green) 26%,transparent)
+}
+.net-status-pill.incoming {
+  background:var(--accent-soft); color:color-mix(in srgb,var(--accent) 85%,var(--ink));
+  border-color:color-mix(in srgb,var(--tab-accent) 32%,transparent)
+}
+.net-status-pill.outgoing {
+  background:var(--amber-soft); color:var(--amber);
+  border-color:color-mix(in srgb,var(--amber) 28%,transparent)
+}
+.net-status-pill.neutral {
+  background:color-mix(in srgb,var(--ink) 7%,transparent); color:var(--muted);
+  border-color:var(--border)
+}
+.net-mode-pill.mode-cowork {
+  background:var(--accent-soft); color:color-mix(in srgb,var(--accent) 85%,var(--ink))
+}
+.net-mode-pill.mode-task {
+  background:var(--amber-soft); color:var(--amber)
+}
+.net-mode-pill.mode-chat {
+  background:rgba(139,155,245,.15); color:#b8c7ff
+}
+.net-mode-pill.mode-handoff {
+  background:rgba(182,146,246,.15); color:#d5bcff
+}
+html[data-theme="light"] .net-mode-pill.mode-chat {
+  background:rgba(67,83,210,.09); color:#3242a8
+}
+html[data-theme="light"] .net-mode-pill.mode-handoff {
+  background:rgba(124,58,237,.09); color:#602eb3
+}
+
+/* Three-tier action button hierarchy. */
+.net-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.net-actions .btn { min-height:28px; padding:3px 10px; line-height:1.35; font-size:12px }
+.net-actions .btn:hover { filter:none }
+.btn.btn-soft {
+  background:var(--accent-soft); color:#bce4f7; font-weight:550;
+  border-color:color-mix(in srgb,var(--tab-accent) 38%,transparent)
+}
+.btn.btn-soft:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--tab-accent) 26%,transparent); color:#e4f5fd
+}
+html[data-theme="light"] .btn.btn-soft {
+  background:var(--accent-soft); color:var(--accent);
+  border-color:color-mix(in srgb,var(--tab-accent) 28%,transparent)
+}
+html[data-theme="light"] .btn.btn-soft:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--tab-accent) 18%,transparent); color:#0e4f70
+}
+.btn.btn-ghost {
+  background:transparent; border-color:transparent; color:var(--muted)
+}
+.btn.btn-ghost:hover:not(:disabled) {
+  background:var(--hover); color:var(--ink)
+}
+
 .net-section-heading,.net-person-summary {
   display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin:16px 0
 }
 .net-section-heading h2 { margin:0 }
 .net-person-summary { justify-content:flex-start; margin:-5px 0 26px }
 .net-person-summary .avatar-circle { width:42px; height:42px; font-size:19px }
-#peerConnections,#networkInvitations {
+
+/* Independent rounded connection cards with subtle active/history differentiation. */
+#peerConnections { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
+.net-connection:is([data-layout="managed"],[data-layout="expanded"]) {
+  justify-content:space-between; gap:8px 10px;
+  border:1px solid var(--border); border-radius:11px; padding:11px 12px;
+  background:var(--panel); transition:border-color .15s ease
+}
+.net-connection[data-tone="active"] { --edge:var(--green) }
+.net-connection[data-tone="incoming"] { --edge:var(--tab-accent) }
+.net-connection[data-tone="outgoing"] { --edge:var(--amber) }
+.net-connection[data-layout]:not([data-layout="compact"]) {
+  border-inline-start:3px solid color-mix(in srgb,var(--edge,transparent) 76%,var(--border))
+}
+.net-connection[data-layout="managed"][data-tone="neutral"] {
+  background:color-mix(in srgb,var(--panel) 45%,var(--sidebar));
+  border-inline-start:1px solid var(--border); padding-inline-start:14px
+}
+.net-connection[data-layout]:is(:hover,:focus-within) {
+  border-block-color:var(--border-strong); border-inline-end-color:var(--border-strong)
+}
+/* Let actions share the status row when they fit, otherwise wrap them as a group. */
+.net-connection:is([data-layout="managed"],[data-layout="expanded"]) .net-connection-copy { display:contents }
+.net-connection[data-layout] .net-actions { max-width:100%; gap:5px }
+.net-connection[data-layout] .btn { padding-inline:8px }
+.net-connection[data-layout] .btn-ghost { margin-inline-start:3px }
+#peerConnections .empty-note {
+  border:1px dashed var(--border-strong); border-radius:10px; background:transparent
+}
+#networkInvitations {
   border:1px solid var(--border); border-radius:10px; background:var(--panel);
 }
-#peerConnections .net-connection,#networkInvitations .net-connection { padding:12px 14px }
+#networkInvitations .net-connection { padding:12px 14px }
+#networkInvitations .net-connection + .net-connection { border-top:1px solid var(--border) }
+
 .net-backline { flex:none; padding:5px 12px 0; background:var(--panel) }
 .net-backline .btn { border:0; color:var(--muted); background:transparent; white-space:normal; text-align:left }
 .net-more { letter-spacing:1px; font-size:20px; font-weight:700 }
@@ -47,34 +147,90 @@
   .chat-head:has(#peerDetails) { flex-wrap:nowrap }
   .chat-head:has(#peerDetails) .chat-head-left { flex:1 1 0; min-width:0 }
   .net-float { margin:7px 10px 3px }
-  .net-connection { gap:6px 9px; padding:8px 10px }
+  .net-connection { gap:8px 10px; padding:9px 11px }
   .net-connection-copy { flex-basis:8rem }
   .net-actions .btn { min-height:32px }
 }
 
 .net-channel-title, .net-binding-open {
-  min-width:0; max-width:100%; border:0; border-radius:3px; padding:0; background:transparent;
+  min-width:0; max-width:100%; border:0; border-radius:6px; padding:0; background:transparent;
   color:var(--ink); font:inherit; text-align:start; overflow-wrap:anywhere; cursor:pointer
 }
-.net-channel-title { font-size:13px; font-weight:600; line-height:1.4; justify-self:start }
+.net-channel-title { font-size:13.5px; font-weight:650; line-height:1.4; justify-self:start; letter-spacing:-.01em }
 .net-channel-title:hover, .net-binding-open:hover .net-binding-mine { text-decoration:underline; text-underline-offset:2px }
 .net-channel-title:focus-visible, .net-binding-open:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+
+/* Inset two-row binding trough with native colored harness icons. */
 .net-binding-pair {
-  display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-width:0;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:5px; min-width:0; width:100%;
+  padding:8px 10px; border-radius:8px;
+  border:1px solid var(--border);
+  background:color-mix(in srgb,var(--bg) 52%,var(--panel));
   font-size:12px; line-height:1.45; color:var(--ink); overflow-wrap:anywhere
 }
-.net-binding-open .net-binding-mine { font-size:13px; font-weight:600 }
-.net-binding-theirs { display:flex; align-items:baseline; gap:5px; color:var(--muted); min-width:0 }
-.net-binding-theirs > [aria-hidden] { flex:none }
-.net-binding-theirs > :last-child { min-width:0 }
-.net-float > .net-connection .net-connection-copy { display:flex; align-items:center; flex-wrap:wrap; column-gap:7px }
-.net-float > .net-connection .net-connection-meta { margin-top:0; flex:none }
-.net-float > .net-connection .net-binding-pair { display:flex; align-items:baseline; gap:5px; flex:1 1 9rem }
-.net-float > .net-connection :is(.net-binding-mine,.net-binding-theirs > :last-child,.net-channel-title) {
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis
+html[data-theme="light"] .net-binding-pair {
+  background:color-mix(in srgb,var(--bg) 68%,var(--panel))
+}
+.net-binding-open:hover { border-color:var(--border-strong) }
+.net-binding-mine, .net-binding-theirs {
+  display:flex; align-items:flex-start; gap:7px; min-width:0
+}
+.net-binding-theirs {
+  padding-top:5px; border-top:1px dashed var(--border); color:var(--muted)
+}
+.net-binding-arrow { flex:none; color:var(--accent); font-size:11.5px; line-height:1.5; margin-inline-end:-2px }
+.net-binding-icon {
+  flex:none; width:16px; height:16px; margin-top:1px
+}
+.net-binding-empty {
+  flex:none; width:13px; height:13px; margin:3px 1px 0; border-radius:50%;
+  border:1.5px dashed color-mix(in srgb,var(--muted) 65%,transparent)
+}
+.net-binding-text { flex:1 1 0; min-width:0; overflow-wrap:anywhere }
+.net-binding-host { color:var(--accent); font-weight:600 }
+.net-binding-sep { color:var(--quiet) }
+.net-binding-name { color:var(--ink) }
+.net-binding-theirs .net-binding-name { color:color-mix(in srgb,var(--ink) 82%,var(--muted)) }
+.net-binding-text.is-unbound { color:var(--muted) }
+.net-binding-open .net-binding-mine .net-binding-name { font-weight:600 }
+
+/* Size the single strip against the actual chat pane, including split view. */
+.net-float > .net-connection { flex-wrap:nowrap; gap:10px; padding:7px 10px }
+.net-float > .net-connection .net-connection-copy { display:flex; align-items:center; gap:8px; flex:1 1 0 }
+.net-float > .net-connection :is(.net-connection-meta,.net-actions) { flex:none; flex-wrap:nowrap }
+.net-float > .net-connection .net-binding-pair {
+  display:flex; align-items:center; gap:6px; flex:1 1 auto; width:auto;
+  padding:0; border:0; border-radius:0; background:transparent
+}
+.net-float > .net-connection :is(.net-binding-mine,.net-binding-theirs) { align-items:center; gap:4px }
+.net-float > .net-connection .net-binding-theirs { padding-top:0; border-top:0 }
+.net-float > .net-connection :is(.net-binding-icon,.net-binding-empty) { margin-top:0 }
+.net-float > .net-connection :is(.net-binding-text,.net-channel-title) {
+  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:0 1 auto
+}
+@container float-strip (max-width:560px) {
+  .net-float > .net-connection .net-channel-title + .net-binding-pair .net-binding-text { display:none }
+  .net-float > .net-connection .net-connection-copy { gap:5px }
+  .net-float > .net-connection .net-actions .btn { padding-inline:7px }
+}
+@container float-strip (max-width:430px) {
+  .net-float > .net-connection .net-mode-pill { display:none }
+  .net-float > .net-connection .net-status-pill { padding-inline:5px }
+  .net-float > .net-connection .net-channel-title + .net-binding-pair { flex:none }
+  .net-float > .net-connection .net-binding-pair { gap:3px }
+  .net-float > .net-connection .net-connection-copy { gap:7px }
+  .net-float > .net-connection .net-connection-meta { margin-inline-start:auto }
+}
+@container float-strip (max-width:330px) {
+  .net-float > .net-connection .net-binding-text { position:absolute; clip-path:inset(50%); width:1px; height:1px }
+  .net-float > .net-connection .net-actions .btn { padding-inline:5px }
 }
 
-.conn-profile-head .contact-avatar { flex: none; width: 38px; height: 38px; font-size: 17px; }
+.conn-profile-head .conn-heading { display:flex; align-items:center; gap:10px }
+.conn-profile-head .contact-avatar {
+  flex:none; width:36px; height:36px; border-radius:8px; background:var(--accent-soft);
+  color:color-mix(in srgb,var(--accent) 85%,var(--ink)); font-size:16px
+}
 .conn-profile-body {
   min-width: 0; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain;
   padding: 16px clamp(12px, 1.4vw, 22px);
@@ -84,14 +240,10 @@
   margin: 24px 0 10px; gap: 6px 10px;
 }
 .conn-profile-body h3 { margin: 0; font-size: 13px; font-weight: 650; }
-.conn-profile-body #peerConnections .net-connection {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px;
-}
 .conn-profile-body #peerConnections .empty-note { margin: 0; padding: 16px 12px; }
 
 @media(max-width:480px) {
-  #peerConnections .net-connection,#networkInvitations .net-connection { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:13px 12px }
-  #peerConnections .net-actions,#networkInvitations .net-actions { justify-content:flex-start; flex-wrap:wrap; gap:5px }
+  #networkInvitations .net-connection { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:12px }
 }
 
 .conn-peer-controls { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
