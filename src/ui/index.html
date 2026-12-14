@@ -680,9 +680,9 @@
     .net-avatar-group {color:var(--green);background:var(--green-soft)}
     .net-avatar-guest,.net-avatar-invite {color:var(--amber);background:var(--amber-soft)}
     .net-row[aria-current="true"] .net-avatar {background:rgba(255,255,255,.15);color:var(--selection-ink)}
-    .net-copy {min-width:0;flex:1;display:grid;gap:2px}
+    .net-copy {min-width:0;flex:1;display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
     .net-copy strong {overflow-wrap:anywhere;color:var(--ink);font-size:13px;font-weight:600}
-    .net-preview {display:block;min-width:0;white-space:normal;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+    .net-preview {display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:12px}
     .net-preview.tone-incoming {color:var(--accent)} .net-preview.tone-active {color:var(--green)}
     .net-preview.tone-outgoing {color:var(--amber)} .net-preview.tone-neutral {color:var(--muted)}
     .net-trail {display:grid;flex:none;justify-items:end;gap:4px;color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums}

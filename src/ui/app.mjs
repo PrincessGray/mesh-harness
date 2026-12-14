@@ -443,7 +443,14 @@ async function loadChannels(background = false) {
       if (updated) connectionSidebar.update(updated);
       else connectionSidebar.close({restoreFocus:false});
     }
-    if (tab === "messages") activity.schedule("channels", latest);
+    if (tab === "messages") {
+      const rank = c => (channelState(c) === "active" ? 0 : channelState(c) === "pending" ? 1 : 2) * 2 +
+        (c.channel_kind === "direct" ? 0 : 1);
+      const visible = latest.filter(c => !archived.has(c.channel_id) &&
+        (c.peer_account_id || ["pending","active"].includes(channelState(c))))
+        .sort((a,b) => rank(a) - rank(b));
+      activity.schedule("channels", visible);
+    }
     if (background && JSON.stringify(latest) === JSON.stringify(channels)) {
       // A same-count rebind changes the grants without changing the channel directory.
       const current = view;

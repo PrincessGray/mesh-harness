@@ -105,3 +105,28 @@ test("连接状态沿用四种语义色", () => {
     assert.match(html, new RegExp("tone-" + tone + "[^>]*>\\[" + label + "\\]"));
   }
 });
+test("联系人始终优先展示最后一条消息，不被连接更新时间或空历史会话覆盖", () => {
+  const sources = [
+    channel("direct_bob", "bob", "direct", "active", 10),
+    channel("ended_bob", "bob", "session", "expired", 11, { note: "旧协作" }),
+    channel("empty_kevin", "kevin", "session", "expired", 9, { channel_mode: "cowork" }),
+    channel("msg_kevin", "kevin", "session", "expired", 8),
+    channel("fresh_dave", "dave", "direct", "active", 7),
+  ];
+  const previews = new Map([
+    ["direct_bob", { text: "NVIDIA 这篇论文很有意思", at: iso(3) }],
+    ["msg_kevin", { text: "收到", at: iso(2) }],
+  ]);
+  const list = rows({ people: contactDirectory(sources), previews });
+  const bob = list.find((r) => r.id === "bob");
+  const kevin = list.find((r) => r.id === "kevin");
+  const dave = list.find((r) => r.id === "dave");
+  assert.equal(bob.text, "NVIDIA 这篇论文很有意思");
+  assert.equal(bob.at, Date.parse(iso(3)));
+  assert.equal(bob.tone, undefined);
+  assert.equal(kevin.text, "收到");
+  assert.equal(kevin.at, Date.parse(iso(2)));
+  assert.equal(kevin.tone, undefined);
+  assert.equal(dave.text, "暂无聊天记录");
+  assert.equal(dave.tone, "");
+});

@@ -643,6 +643,7 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
     assert.equal(await listAction("chat","bob").count(),1);
     await listAction("group","grp_cloud").waitFor();
     await listAction("chat","bob").getByText(/我已经整理好了/).waitFor();
+    await listAction("chat","kevin").getByText(/安装包已经准备好了/).waitFor();
     assert.match(await listAction("chat","zoe").textContent(),/等待对方接受/);
     assert.match(await listAction("chat","luna").textContent(),/已结束/);
     await capture("messages");
@@ -709,7 +710,7 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
     await page.locator("#connectionClose").click();
     await panel.waitFor({state:"hidden"});
     await backToSidebar();
-    for (const [id,tone] of [["river","incoming"],["zoe","outgoing"],["luna","neutral"],["kevin","active"]]) {
+    for (const [id,tone] of [["river","incoming"],["zoe","outgoing"],["luna","neutral"],["kevin",null]]) {
       await listAction("chat",id).click();
       if (tone==="outgoing") {
         const outgoing = page.locator('#sessionFloat > .net-connection[data-tone="outgoing"]');
@@ -720,7 +721,8 @@ async function inspect(theme, width, configured = true, auxiliary = false, moder
       await backToSidebar();
       const selected=listAction("chat",id);
       assert.equal(await selected.getAttribute("aria-current"),"true");
-      await checkText(selected.locator(".tone-"+tone),"selected "+tone);
+      if (tone) await checkText(selected.locator(".tone-"+tone),"selected "+tone);
+      else assert.match(await selected.locator(".net-preview").textContent(),/安装包已经准备好了/);
       await checkRow(selected);
     }
     await capture("messages-selected");

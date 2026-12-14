@@ -69,3 +69,21 @@ test("unread dots follow new incoming activity, clear on open and isolate accoun
   other.observe("channel",{sender_id:"peer"},{at:stamp(4)},"other",false);
   assert.equal(other.unread.size,0);
 });
+
+test("skips dead unclaimed historical channels and avoids re-polling unchanged ended channels", async () => {
+  const calls = [];
+  const activity = networkActivity({changed() {}, async api(path) {
+    calls.push(path);
+    return {messages:[{seq:1,created_at:stamp(1),body:"历史消息",attachments:[{name:"a.txt"}]}]};
+  }});
+  const items = [
+    {channel_id:"dead_unclaimed", peer_account_id:null, status:"revoked", updated_at:stamp(2)},
+    {channel_id:"ended_with_preview", peer_account_id:"bob", status:"expired", updated_at:stamp(2), last_message:{text:"已有预览",at:stamp(1)}},
+    {channel_id:"ended_real", peer_account_id:"kevin", status:"expired", updated_at:stamp(2)},
+  ];
+  activity.schedule("channels", items);
+  await tick();
+  assert.deepEqual(calls, ["/api/channels/ended_real/messages?since=0&limit=200"]);
+  assert.equal(activity.previews.get("ended_real").text, "历史消息");
+  assert.equal(messagePreview({attachments:[{name:"spec.md"}],created_at:stamp(3)}).text, "[附件] spec.md");
+});

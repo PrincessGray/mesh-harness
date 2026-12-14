@@ -2,14 +2,18 @@ import { channelState, channelStatus, contactInitial } from "./connections.mjs";
 import { escapeHtml as esc } from "./markdown.mjs";
 import { friendRelation } from "./friends.mjs";
 
-const modes = { chat: "问答", task: "任务", cowork: "协作" };
+const modes = { chat: "问答", task: "任务", cowork: "协作", handoff: "交接" };
 const time = (value) => (typeof value === "number" ? value : Date.parse(value || "") || 0);
 const stamp = (row) => time(row.updated_at || row.created_at);
+function attachmentText(m) {
+  const files = m.files?.length ? m.files : m.attachments;
+  return files?.length ? "[附件]" + (files[0]?.name ? " " + files[0].name : "") : "";
+}
 function preview(row, id, previews) {
   return [previews?.get(id), row.last_message]
     .filter(Boolean)
     .map((m) => ({
-      text: String(m.text || m.body || m.content || (m.attachments?.length ? "[附件]" : ""))
+      text: String(m.text || m.body || m.content || attachmentText(m))
         .trim()
         .replace(/\s+/g, " "),
       at: time(m.at || m.updated_at || m.created_at),
@@ -17,11 +21,11 @@ function preview(row, id, previews) {
     .filter((m) => m.text)
     .sort((a, b) => b.at - a.at)[0];
 }
-function activity(c, account, previews, now) {
-  const m = preview(c, c.channel_id, previews),
-    at = stamp(c);
-  if (m && m.at >= at) return m;
-  const status = channelStatus(c, account.account_id, now);
+function statusFallback(c, account, now) {
+  const at = stamp(c), status = channelStatus(c, account.account_id, now);
+  if (c.channel_kind === "direct" && status.tone === "active") {
+    return { at, tone: "", text: c.note || "暂无聊天记录" };
+  }
   return {
     at,
     tone: status.tone,
@@ -31,6 +35,34 @@ function activity(c, account, previews, now) {
       "] " +
       (c.note || (c.channel_kind === "direct" ? "直接连接" : modes[c.channel_mode] || "会话连接")),
   };
+}
+function latestContactActivity(p, account, friends, previews, now) {
+  const items = p.connections || [];
+  const relationship = friendRelation(friends, p.peerId);
+  const request = relationship === "incoming" || relationship === "outgoing"
+    ? friends[relationship].find((row) => row.peer_account_id === p.peerId) : null;
+  const messages = items.map((c) => preview(c, c.channel_id, previews)).filter(Boolean);
+  const latestMessage = messages.sort((a, b) => b.at - a.at)[0];
+  const incoming = [];
+  for (const c of items) {
+    if (friends?.supported && c.channel_kind === "direct") continue;
+    if (channelStatus(c, account.account_id, now).tone === "incoming") {
+      incoming.push(statusFallback(c, account, now));
+    }
+  }
+  if (request && relationship === "incoming") {
+    incoming.push({ at: stamp(request), tone: "incoming", text: "[好友申请] " + (request.note || p.peerId) });
+  }
+  const latestIncoming = incoming.sort((a, b) => b.at - a.at)[0];
+  if (latestIncoming && (!latestMessage || latestIncoming.at > latestMessage.at)) {
+    return { relationship, last: latestIncoming };
+  }
+  if (latestMessage) return { relationship, last: latestMessage };
+  const fallbacks = items.map((c) => statusFallback(c, account, now));
+  if (request && relationship === "outgoing") {
+    fallbacks.push({ at: stamp(request), tone: "outgoing", text: "[已发申请] " + (request.note || p.peerId) });
+  }
+  return { relationship, last: fallbacks.sort((a, b) => b.at - a.at)[0] };
 }
 export function networkRows({
   account = {},
@@ -69,13 +101,7 @@ export function networkRows({
     for (const p of people) {
       const items = p.connections || [];
       if (!p.peerId && !items.length) continue;
-      const updates = items.map((c) => activity(c, account, previews, now));
-      const relationship = friendRelation(friends, p.peerId);
-      const request = relationship === "incoming" || relationship === "outgoing"
-        ? friends[relationship].find(row => row.peer_account_id === p.peerId) : null;
-      if (request) updates.push({at:stamp(request), tone:relationship,
-        text:(relationship === "incoming" ? "[好友申请] " : "[已发申请] ") + (request.note || p.peerId)});
-      const last = updates.sort((a, b) => b.at - a.at)[0];
+      const { relationship, last } = latestContactActivity(p, account, friends, previews, now);
       rows.push({
         id: p.id,
         action: p.peerId ? "chat" : "channel",
@@ -143,7 +169,7 @@ function previewText(row) {
   let summary = "",
     count = 0;
   for (const { segment } of graphemes.segment(row.text)) {
-    if (count === 48) return summary + "…";
+    if (count === 120) return summary + "…";
     summary += segment;
     count++;
   }

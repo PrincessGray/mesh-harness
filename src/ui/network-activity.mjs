@@ -1,8 +1,9 @@
 // The directory contains connection changes; message activity has its own timestamps.
 export function messagePreview(row) {
   const body = row.reply || row.body || row.content || row.text || "";
+  const files = row.files?.length ? row.files : row.attachments;
   const text = String(body).replace(/\s+/g, " ").trim().slice(0, 160) ||
-    (row.files?.length ? "[附件] " + (row.files[0]?.name || "文件") : "");
+    (files?.length ? "[附件] " + (files[0]?.name || "文件") : "");
   const at = (row.reply && row.updated_at) || row.created_at || row.timestamp;
   return text && at ? {text, at} : null;
 }
@@ -97,12 +98,17 @@ export function networkActivity({api, changed, observe = () => {}}) {
   }
   let inFlight = new Set();
   function schedule(kind, items) {
+    const now = Date.now();
     for (const row of items) {
       const id = row.room_id || row.guest_id || row.channel_id;
       if (!id || row.my_status === "pending" || (kind === "pair" && row.status !== "active")) continue;
+      const historical = kind === "channels" && (["expired","revoked","closed"].includes(row.status) ||
+        (row.expires_at && Date.parse(row.expires_at) <= now));
+      if (historical && (row.peer_account_id === null || row.peer_account_id === "")) continue;
+      if (historical && row.last_message) continue;
       const stamp = [row.last_seq, row.updated_at, row.status].join("|");
       const prior = checked.get(id);
-      if (prior?.stamp === stamp && (kind === "groups" || Date.now() - prior.time < 45000)) continue;
+      if (prior?.stamp === stamp && (kind === "groups" || historical || now - prior.time < 45000)) continue;
       if (!inFlight.has(id)) jobs.set(id, {id, kind, seq:row.last_seq, stamp, inFlight});
     }
     drain();
